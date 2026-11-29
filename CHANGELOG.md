@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.17.0 - 2026-11-29
+
 ### Added
 - `skillgate install antigravity` gates the Antigravity CLI (`agy`): a fail-closed
   `PreToolUse` hook in `.agents/hooks.json`, checked by `doctor antigravity`. `gate` reads
