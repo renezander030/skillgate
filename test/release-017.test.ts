@@ -100,3 +100,33 @@ test("gate judges an Antigravity run_command call as a shell command and answers
   const write = gate(dir, ["--format", "gemini"], agyPayload(dir, "write_file", { Path: "x", Content: "y" }));
   assert.deepEqual(JSON.parse(write.stdout), { decision: "allow" }, "a non-shell tool outside gatedTools is allowed");
 });
+
+test("install droid writes a fail-closed Execute hook to .factory/settings.json, or into an existing .factory/hooks.json", t => {
+  const dir = project(t, { ".factory/settings.json": JSON.stringify({ model: "x" }) });
+  assert.equal(installIntegration("droid", dir).file, path.join(dir, ".factory", "settings.json"));
+  const settings = JSON.parse(fs.readFileSync(path.join(dir, ".factory", "settings.json"), "utf8"));
+  assert.equal(settings.model, "x");
+  const [entry] = settings.hooks.PreToolUse;
+  assert.equal(entry.matcher, "Execute");
+  assert.match(entry.hooks[0].command, /@reneza\/skillgate@[^ ]+ gate --timeout 540000 \|\| exit 2$/);
+  assert.equal(installIntegration("droid", dir).changed, false);
+  assert.equal(spawnSync(process.execPath, [CLI, "doctor", "droid"], { cwd: dir, encoding: "utf8" }).status, 0);
+
+  // Droid reads hooks.json in place of settings.json: doctor says the settings hook no longer runs, install moves in.
+  fs.writeFileSync(path.join(dir, ".factory", "hooks.json"), JSON.stringify({ PostToolUse: [{ matcher: "Edit", hooks: [{ type: "command", command: "fmt" }] }] }));
+  const shadowed = spawnSync(process.execPath, [CLI, "doctor", "droid"], { cwd: dir, encoding: "utf8" });
+  assert.equal(shadowed.status, 1);
+  assert.match(shadowed.stdout, /hooks\.json/);
+  assert.equal(installIntegration("droid", dir).file, path.join(dir, ".factory", "hooks.json"));
+  const hooks = JSON.parse(fs.readFileSync(path.join(dir, ".factory", "hooks.json"), "utf8"));
+  assert.equal(hooks.PostToolUse[0].hooks[0].command, "fmt", "the file's own shape and hooks are kept");
+  assert.equal(hooks.PreToolUse[0].matcher, "Execute");
+  assert.equal(spawnSync(process.execPath, [CLI, "doctor", "droid"], { cwd: dir, encoding: "utf8" }).status, 0);
+});
+
+test("gate judges a Droid Execute call as a shell command", t => {
+  const dir = project(t);
+  const payload = (command: string) => JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Execute", tool_input: { command } });
+  assert.equal(gate(dir, [], payload("git push origin main")).status, 2);
+  assert.equal(gate(dir, [], payload("git status")).status, 0);
+});

@@ -6,14 +6,14 @@ import { findSpecPath, loadSpec, specRoot, workspaceRoot } from "./spec.js";
 import { writeTextAtomic, withInstallLock } from "./files.js";
 import { EVALUATOR_VERSION } from "./receipt.js";
 
-export const INTEGRATION_TARGETS = ["claude-code", "codex", "copilot-cli", "gemini-cli", "cursor", "devin", "antigravity", "opencode", "github-actions", "pre-commit"] as const;
+export const INTEGRATION_TARGETS = ["claude-code", "codex", "copilot-cli", "gemini-cli", "cursor", "devin", "antigravity", "droid", "opencode", "github-actions", "pre-commit"] as const;
 export type IntegrationTarget = (typeof INTEGRATION_TARGETS)[number];
 
 /** Agents whose Stop hook takes Claude's `decision: "block"` answer, so `--stop` can gate the end of a turn. */
 export const STOP_TARGETS: readonly IntegrationTarget[] = ["claude-code", "codex", "copilot-cli"];
 
 /** Agents whose hook matcher names tools, so it must also list the policy's `gatedTools`. */
-const TOOL_MATCHER_TARGETS: readonly IntegrationTarget[] = ["claude-code", "codex", "copilot-cli", "gemini-cli", "devin"];
+const TOOL_MATCHER_TARGETS: readonly IntegrationTarget[] = ["claude-code", "codex", "copilot-cli", "gemini-cli", "devin", "droid"];
 
 export interface InstallOptions {
   /** claude-code, codex, copilot-cli: also gate the agent's Stop event, so it cannot end a turn with unmet gates. */
@@ -223,6 +223,28 @@ function installAntigravity(cwd: string, opts: InstallOptions): InstallResult {
   return hookResult("antigravity", file, [outcome], "PreToolUse hook", data, opts);
 }
 
+/**
+ * Factory Droid reads a project's hooks from `.factory/hooks.json` and, only while that file is absent, from the
+ * `hooks` key of `.factory/settings.json`. So the hook goes where Droid reads it. Its shell tool is `Execute`; a
+ * command hook that exits 2 denies the call.
+ */
+function droidConfig(cwd: string): string {
+  const hooks = path.join(cwd, ".factory", "hooks.json");
+  return fs.existsSync(hooks) ? hooks : path.join(cwd, ".factory", "settings.json");
+}
+
+function installDroid(cwd: string, opts: InstallOptions): InstallResult {
+  const file = droidConfig(cwd);
+  const data = readJson(file);
+  // hooks.json is an event map, at the top or (as Droid's guide writes it) under `hooks`; settings.json nests it.
+  const events = path.basename(file) === "settings.json" ? (data.hooks ??= {}) : data.hooks && typeof data.hooks === "object" ? data.hooks : data;
+  const outcome = upsertHook(events, "PreToolUse", {
+    matcher: toolMatcher("Execute", cwd),
+    hooks: [{ type: "command", command: gateCommand(), timeout: HOOK_TIMEOUT_SECONDS }],
+  }, file);
+  return hookResult("droid", file, [outcome], "PreToolUse hook", data, opts);
+}
+
 function installOpenCode(cwd: string, opts: InstallOptions): InstallResult {
   const file = path.join(cwd, "opencode.json");
   const data = readJson(file);
@@ -335,6 +357,7 @@ export function installIntegration(target: IntegrationTarget, cwd: string, opts:
     case "cursor": return installCursor(root, opts);
     case "devin": return installDevin(root, opts);
     case "antigravity": return installAntigravity(root, opts);
+    case "droid": return installDroid(root, opts);
     case "opencode": return installOpenCode(root, opts);
     case "github-actions": return installGitHubActions(root, opts);
     case "pre-commit": return installPreCommit(root, opts);
@@ -371,6 +394,7 @@ export function doctor(cwd: string, targets: readonly IntegrationTarget[] = INTE
     "cursor": [path.join(root, ".cursor", "hooks.json"), MARKER, '"failClosed": true'],
     "devin": [path.join(root, ".devin", "hooks.v1.json"), MARKER, FAIL_CLOSED.trim()],
     "antigravity": [path.join(root, ".agents", "hooks.json"), MARKER, FAIL_CLOSED.trim()],
+    "droid": [droidConfig(root), MARKER, FAIL_CLOSED.trim()],
     "opencode": [path.join(root, "opencode.json"), PACKAGE],
     "github-actions": [path.join(root, ".github", "workflows", "skillgate.yml"), PACKAGE],
     "pre-commit": [path.join(root, ".pre-commit-config.yaml"), PACKAGE],

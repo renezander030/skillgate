@@ -7,6 +7,10 @@
   `PreToolUse` hook in `.agents/hooks.json`, checked by `doctor antigravity`. `gate` reads
   agy's `toolCall` payload, judges a `run_command` call as a shell command and answers in
   agy's JSON; before, it allowed every `run_command` call as an ungated tool.
+- `skillgate install droid` gates Factory Droid: a fail-closed `PreToolUse` hook on the
+  `Execute` shell tool, written to `.factory/hooks.json` when the project has one and to
+  `.factory/settings.json` otherwise, checked by `doctor droid`. `gate` judges an `Execute`
+  call as a shell command; before, it allowed it as an ungated tool.
 
 ### Fixed
 - A finish-line command inside a shell control structure is gated: `if ...; then git push; fi`,

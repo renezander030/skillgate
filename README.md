@@ -167,6 +167,7 @@ skillgate install gemini-cli
 skillgate install cursor
 skillgate install devin            # Devin Desktop (formerly Windsurf) and the Devin CLI
 skillgate install antigravity      # the Antigravity CLI (agy)
+skillgate install droid            # Factory Droid
 skillgate install opencode
 skillgate install github-actions
 skillgate install pre-commit
@@ -189,6 +190,11 @@ hooks. If another installation is active, retry after it finishes.
 every tool call; `gate` judges `run_command` as a shell command, any other tool by
 `gatedTools`, and answers in agy's `{"decision": ...}` JSON. agy refuses a tool call
 when its hook fails, and the hook exits 2 when the gate cannot run.
+
+`install droid` adds a `PreToolUse` hook on Droid's `Execute` shell tool where Droid
+reads it: `.factory/hooks.json` when the project has one, else the `hooks` key of
+`.factory/settings.json`. `doctor droid` reports the hook as not configured once a
+`.factory/hooks.json` appears without it, since Droid then ignores the settings hook.
 
 A symlinked config file (a dotfiles `.claude/settings.json`, say) is refused by
 default, so a link committed to a repository cannot redirect the install into a
