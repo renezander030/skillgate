@@ -16,6 +16,10 @@
   `doctor qwen-code`. Qwen Code asks once before it runs a project hook.
 
 ### Fixed
+- Claude Code's PowerShell tool is gated: `install claude-code` matches `Bash|PowerShell`
+  (and upgrades a Bash-only hook when re-run), `gate` judges a `PowerShell` call as a shell
+  command, and `doctor claude-code` flags a hook that leaves PowerShell out. Before, a
+  `git push` through the PowerShell tool never reached the hook.
 - A finish-line command inside a shell control structure is gated: `if ...; then git push; fi`,
   `for`/`while`/`until` loops, `! git push`, `case` arms, `{ git push; }` groups, function bodies,
   and PowerShell script blocks (`if (...) { git push }`, `& { git push }`, `Invoke-Command { ... }`).

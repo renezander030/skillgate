@@ -5,7 +5,7 @@
  */
 
 /** Shell tool names across agents; their calls are judged as commands by `finishLine`. */
-export const SHELL_TOOLS = new Set(["Bash", "bash", "run_shell_command", "shell", "local_shell", "exec_command", "exec", "run_command", "Execute"]);
+export const SHELL_TOOLS = new Set(["Bash", "bash", "PowerShell", "run_shell_command", "shell", "local_shell", "exec_command", "exec", "run_command", "Execute"]);
 
 /** A hook payload: parsed JSON when the text is JSON, else the raw text. */
 export interface HookPayload {

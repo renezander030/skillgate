@@ -24,6 +24,8 @@ export interface InstallOptions {
 
 /** Hook budget in seconds. Long enough for a test suite; a hook that times out fails open in most agents. */
 const HOOK_TIMEOUT_SECONDS = 600;
+/** Claude Code's shell tools: Bash, and PowerShell on Windows. */
+const CLAUDE_SHELLS = "Bash|PowerShell";
 export const GATE_TIMEOUT_MS = 540_000;
 /** The npm package every installed hook, plugin entry and workflow names; the doctor looks for it. */
 const PACKAGE = "@reneza/skillgate";
@@ -135,7 +137,7 @@ function installGateHooks(target: IntegrationTarget, file: string, cwd: string, 
   const data = readJson(file);
   init(data);
   data.hooks ??= {};
-  const outcomes = [upsertHook(data.hooks, "PreToolUse", entry(gateCommand(), toolMatcher("Bash", cwd)), file)];
+  const outcomes = [upsertHook(data.hooks, "PreToolUse", entry(gateCommand(), toolMatcher(target === "claude-code" ? CLAUDE_SHELLS : "Bash", cwd)), file)];
   if (opts.stop) outcomes.push(upsertHook(data.hooks, "Stop", entry(gateCommand(STOP_GATE)), file));
   return hookResult(target, file, outcomes, opts.stop ? "PreToolUse and Stop hooks" : "PreToolUse hook", data, opts);
 }
@@ -438,12 +440,22 @@ function integrationProblem(target: IntegrationTarget, file: string, marker: str
   if (failClosed && !text.includes(failClosed)) return `configured in ${rel} but fails open when the gate cannot run — ${reinstall}`;
   const missing = uncovered(target, text, root);
   if (missing.length) return `hook in ${rel} does not cover gatedTools ${missing.join(", ")} — ${reinstall}`;
+  if (target === "claude-code" && !claudeShellsCovered(file)) return `hook in ${rel} does not cover Claude Code's PowerShell tool — ${reinstall}`;
   if (target === "pre-commit" && !preCommitHealthy(file)) return `hook in ${rel} can skip commits — ${reinstall}`;
   if (STOP_TARGETS.includes(target) && !stopHookHealthy(file)) return `Stop hook in ${rel} needs Claude JSON output — re-run \`skillgate install ${target} --stop\``;
   if (failClosed && !text.includes(TIMEOUT_FLAG)) return `hook in ${rel} lacks an internal timeout — ${reinstall}`;
   const stale = stalePins(text);
   if (stale.length) return `${rel} pins ${PACKAGE}@${stale.join(", ")}, not this version (${EVALUATOR_VERSION}) — ${reinstall}`;
   return null;
+}
+
+/** Whether a Claude Code PreToolUse hook of this package matches both shell tools. */
+function claudeShellsCovered(file: string): boolean {
+  try {
+    const entries: any[] = readJson(file).hooks?.PreToolUse ?? [];
+    return entries.some((entry) => JSON.stringify(entry).includes(MARKER) && typeof entry?.matcher === "string"
+      && CLAUDE_SHELLS.split("|").every((tool) => new RegExp(`^(?:${entry.matcher})$`).test(tool)));
+  } catch { return false; }
 }
 
 function preCommitHealthy(file: string): boolean {

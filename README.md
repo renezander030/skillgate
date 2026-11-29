@@ -490,7 +490,7 @@ That is the whole integration. Whatever model you have configured, the gate is t
 ### Claude Code
 
 A `PreToolUse` deny on finish-line commands, calling the CLI. `skillgate install
-claude-code` writes it:
+claude-code` writes it, covering Bash and, on Windows, Claude Code's PowerShell tool:
 
 ```jsonc
 // .claude/settings.json
@@ -498,7 +498,7 @@ claude-code` writes it:
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [{ "type": "command", "command": "npx --yes @reneza/skillgate@<version> gate || exit 2", "timeout": 600 }]
       }
     ]

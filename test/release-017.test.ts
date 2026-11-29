@@ -146,3 +146,25 @@ test("install qwen-code registers a fail-closed run_shell_command hook in .qwen/
   assert.equal(installIntegration("qwen-code", dir).changed, false);
   assert.equal(spawnSync(process.execPath, [CLI, "doctor", "qwen-code"], { cwd: dir, encoding: "utf8" }).status, 0);
 });
+
+test("install claude-code covers Claude Code's PowerShell tool, and doctor flags a Bash-only hook", t => {
+  const dir = project(t);
+  installIntegration("claude-code", dir);
+  const file = path.join(dir, ".claude", "settings.json");
+  const matcher: string = JSON.parse(fs.readFileSync(file, "utf8")).hooks.PreToolUse[0].matcher;
+  for (const tool of ["Bash", "PowerShell"]) assert.equal(new RegExp(`^(?:${matcher})$`).test(tool), true, tool);
+  assert.equal(new RegExp(`^(?:${matcher})$`).test("Read"), false);
+  assert.equal(spawnSync(process.execPath, [CLI, "doctor", "claude-code"], { cwd: dir, encoding: "utf8" }).status, 0);
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(matcher, "Bash"));
+  const doctor = spawnSync(process.execPath, [CLI, "doctor", "claude-code"], { cwd: dir, encoding: "utf8" });
+  assert.equal(doctor.status, 1);
+  assert.match(doctor.stdout, /PowerShell/);
+  assert.equal(installIntegration("claude-code", dir).detail, "updated PreToolUse hook to the fail-closed form");
+});
+
+test("gate judges a Claude Code PowerShell call as a shell command", t => {
+  const dir = project(t);
+  const payload = (command: string) => JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "PowerShell", tool_input: { command } });
+  assert.equal(gate(dir, [], payload("git push origin main")).status, 2);
+  assert.equal(gate(dir, [], payload("Get-ChildItem")).status, 0);
+});
