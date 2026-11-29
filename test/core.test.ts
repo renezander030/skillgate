@@ -265,3 +265,13 @@ test("command gate failure quotes the last two lines of stderr, else stdout", ()
   assert.equal(run("err"), "`node fail.cjs err` failed: e2 e3");
   assert.equal(run(""), "`node fail.cjs ` failed: out2 out3");
 });
+
+test("absent: a g or y flag still finds a match on every line of every file", () => {
+  const dir = tmpProject({ "src/a.ts": "TODO one\n", "src/b.ts": "TODO two\n" });
+  for (const flags of ["g", "y", "gi"]) {
+    const spec: Spec = { gates: [{ id: "no-todo", type: "absent", glob: "src/**/*.ts", pattern: "TODO", flags, ignore: ["src/a.ts"] }] };
+    const r = runGates(spec, dir);
+    assert.equal(r.passed, false, flags);
+    assert.match(r.results[0].reason, /src\/b\.ts:1/, flags);
+  }
+});

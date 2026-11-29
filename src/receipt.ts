@@ -2,10 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import type { RunResult } from "./core.js";
 import { DEFAULT_PHASE_FILE, type Spec } from "./spec.js";
-import { currentBranch, inScan, scanFiles } from "./git.js";
+import { currentBranch, gitOutput as git, inScan, scanFiles } from "./git.js";
 import { findDependencyLockfile, NODE_LOCKFILES, PYTHON_LOCKFILES, SUPPORTED_MANIFESTS } from "./deps.js";
 
 const CACHE_TYPES = new Set(["file-exists", "file-contains", "evidence", "not-empty", "absent", "no-new", "no-fewer", "no-deleted", "unchanged", "phase"]);
@@ -108,14 +107,6 @@ export function verifyReceipt(file: string, spec: Spec, cwd: string, baseRef: st
   if (snapshot !== value.snapshot) return { ...verdict, valid: false, reason: "the files, policy or base changed since the receipt was written" };
   if (!value.result.passed) return { ...verdict, valid: false, reason: `the receipt records a failing run (${value.result.failed.length} gate(s) unmet)` };
   return { ...verdict, valid: true, reason: `the receipt matches these files and this policy, and records a passing run${verdict.createdAt ? ` (${verdict.createdAt})` : ""}` };
-}
-
-function git(cwd: string, args: string[]): string | null {
-  try {
-    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
-  } catch {
-    return null;
-  }
 }
 
 function filesForSnapshot(cwd: string): string[] {
