@@ -528,6 +528,22 @@ function stdinCommands(segments: string[]): string[] {
 }
 
 /**
+ * Commands the whole line hands to something that runs them, beyond its own segments: here-document bodies and
+ * text a shell reads on stdin, and the bodies of `{ ... }` groups, functions and script blocks.
+ */
+function linesRun(command: string, segments: string[], heredocs: Heredoc[]): string[] {
+  return [...heredocCommands(heredocs, segments), ...stdinCommands(segments), ...braceBodies(command)];
+}
+
+/**
+ * Commands one segment runs through another program: a shell's `-c` script, `eval`/`Invoke-Expression`, an
+ * encoded PowerShell script, `find -exec`, `Start-Process`, and `$(...)` or backtick substitutions.
+ */
+function commandsRunBy(unwrapped: string[], raw: string): string[] {
+  return [...nestedShellCommands(unwrapped), ...findExecCommands(unwrapped), ...startedProcess(unwrapped), ...commandSubstitutions(raw)];
+}
+
+/**
  * A segment as a POSIX shell reads its backslashes: unquoted, `\x` is `x` (`git pu\sh` runs `git push`); in
  * double quotes only `\$`, `` \` ``, `\"` and `\\` lose the backslash; in single quotes nothing changes.
  * PowerShell and cmd.exe keep backslashes (Windows paths), so the segment is judged both ways.
@@ -556,7 +572,7 @@ export function analyzeCommand(command: string, patterns: string[] = []): Comman
   const vars = new Map<string, string>();
   const heredocs: Heredoc[] = [];
   const pending = splitCommand(command, heredocs);
-  pending.push(...heredocCommands(heredocs, pending), ...stdinCommands(pending), ...braceBodies(command));
+  pending.push(...linesRun(command, pending, heredocs));
   const seen = new Set(pending);
   for (let i = 0; i < pending.length; i++) {
     const raw = pending[i];
@@ -575,7 +591,7 @@ export function analyzeCommand(command: string, patterns: string[] = []): Comman
     const unwrapped = unwrap(substitute(tokenizeCommand(resolveLookups(raw)), vars));
     const normalized = canonicalize(unwrapped);
     segments.push({ raw, tokens, normalized });
-    pending.push(...nestedShellCommands(unwrapped), ...findExecCommands(unwrapped), ...startedProcess(unwrapped), ...commandSubstitutions(raw));
+    pending.push(...commandsRunBy(unwrapped, raw));
   }
 
   const matchedPatterns: string[] = [];
