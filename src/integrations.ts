@@ -6,14 +6,14 @@ import { findSpecPath, loadSpec, specRoot, workspaceRoot } from "./spec.js";
 import { writeTextAtomic, withInstallLock } from "./files.js";
 import { EVALUATOR_VERSION } from "./receipt.js";
 
-export const INTEGRATION_TARGETS = ["claude-code", "codex", "copilot-cli", "gemini-cli", "cursor", "devin", "antigravity", "droid", "opencode", "github-actions", "pre-commit"] as const;
+export const INTEGRATION_TARGETS = ["claude-code", "codex", "copilot-cli", "gemini-cli", "qwen-code", "cursor", "devin", "antigravity", "droid", "opencode", "github-actions", "pre-commit"] as const;
 export type IntegrationTarget = (typeof INTEGRATION_TARGETS)[number];
 
 /** Agents whose Stop hook takes Claude's `decision: "block"` answer, so `--stop` can gate the end of a turn. */
 export const STOP_TARGETS: readonly IntegrationTarget[] = ["claude-code", "codex", "copilot-cli"];
 
 /** Agents whose hook matcher names tools, so it must also list the policy's `gatedTools`. */
-const TOOL_MATCHER_TARGETS: readonly IntegrationTarget[] = ["claude-code", "codex", "copilot-cli", "gemini-cli", "devin", "droid"];
+const TOOL_MATCHER_TARGETS: readonly IntegrationTarget[] = ["claude-code", "codex", "copilot-cli", "gemini-cli", "qwen-code", "devin", "droid"];
 
 export interface InstallOptions {
   /** claude-code, codex, copilot-cli: also gate the agent's Stop event, so it cannot end a turn with unmet gates. */
@@ -178,6 +178,24 @@ function installGemini(cwd: string, opts: InstallOptions): InstallResult {
     hooks: [{ name: "skillgate", type: "command", command: gateCommand(" --format gemini"), timeout: HOOK_TIMEOUT_SECONDS * 1000 }],
   }, file);
   return hookResult("gemini-cli", file, [outcome], "BeforeTool hook", data, opts);
+}
+
+/**
+ * Qwen Code loads a project's hooks from `.qwen/settings.json`. Its shell tool is `run_shell_command`, only exit 2
+ * blocks (so the fail-closed fallback matters: any other failure lets the call run), and a command timeout under
+ * 1000 is read as seconds. A project hook runs once the user approves it or trusts the folder.
+ */
+function installQwen(cwd: string, opts: InstallOptions): InstallResult {
+  const file = path.join(cwd, ".qwen", "settings.json");
+  const data = readJson(file);
+  data.hooks ??= {};
+  const outcome = upsertHook(data.hooks, "PreToolUse", {
+    matcher: toolMatcher("run_shell_command", cwd),
+    hooks: [{ type: "command", command: gateCommand(), timeout: HOOK_TIMEOUT_SECONDS }],
+  }, file);
+  const result = hookResult("qwen-code", file, [outcome], "PreToolUse hook", data, opts);
+  if (result.changed) result.detail += " — approve it in Qwen Code (or trust the folder) before it runs";
+  return result;
 }
 
 function installCursor(cwd: string, opts: InstallOptions): InstallResult {
@@ -356,6 +374,7 @@ export function installIntegration(target: IntegrationTarget, cwd: string, opts:
     case "gemini-cli": return installGemini(root, opts);
     case "cursor": return installCursor(root, opts);
     case "devin": return installDevin(root, opts);
+    case "qwen-code": return installQwen(root, opts);
     case "antigravity": return installAntigravity(root, opts);
     case "droid": return installDroid(root, opts);
     case "opencode": return installOpenCode(root, opts);
@@ -393,6 +412,7 @@ export function doctor(cwd: string, targets: readonly IntegrationTarget[] = INTE
     "gemini-cli": [path.join(root, ".gemini", "settings.json"), MARKER, FAIL_CLOSED.trim()],
     "cursor": [path.join(root, ".cursor", "hooks.json"), MARKER, '"failClosed": true'],
     "devin": [path.join(root, ".devin", "hooks.v1.json"), MARKER, FAIL_CLOSED.trim()],
+    "qwen-code": [path.join(root, ".qwen", "settings.json"), MARKER, FAIL_CLOSED.trim()],
     "antigravity": [path.join(root, ".agents", "hooks.json"), MARKER, FAIL_CLOSED.trim()],
     "droid": [droidConfig(root), MARKER, FAIL_CLOSED.trim()],
     "opencode": [path.join(root, "opencode.json"), PACKAGE],

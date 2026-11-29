@@ -130,3 +130,19 @@ test("gate judges a Droid Execute call as a shell command", t => {
   assert.equal(gate(dir, [], payload("git push origin main")).status, 2);
   assert.equal(gate(dir, [], payload("git status")).status, 0);
 });
+
+test("install qwen-code registers a fail-closed run_shell_command hook in .qwen/settings.json", t => {
+  const dir = project(t, { ".qwen/settings.json": JSON.stringify({ model: { name: "x" } }) });
+  const result = installIntegration("qwen-code", dir);
+  assert.equal(result.changed, true);
+  assert.match(result.detail, /approve/);
+  const data = JSON.parse(fs.readFileSync(path.join(dir, ".qwen", "settings.json"), "utf8"));
+  assert.deepEqual(data.model, { name: "x" });
+  const [entry] = data.hooks.PreToolUse;
+  assert.equal(entry.matcher, "run_shell_command");
+  assert.equal(entry.hooks[0].type, "command");
+  assert.match(entry.hooks[0].command, /@reneza\/skillgate@[^ ]+ gate --timeout 540000 \|\| exit 2$/);
+  assert.equal(entry.hooks[0].timeout, 600, "seconds: Qwen reads a command timeout under 1000 as seconds");
+  assert.equal(installIntegration("qwen-code", dir).changed, false);
+  assert.equal(spawnSync(process.execPath, [CLI, "doctor", "qwen-code"], { cwd: dir, encoding: "utf8" }).status, 0);
+});

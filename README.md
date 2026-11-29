@@ -164,6 +164,7 @@ skillgate install claude-code      # add --stop to also gate the end of the agen
 skillgate install codex            # --stop works here too
 skillgate install copilot-cli      # GitHub Copilot CLI and its cloud agent; --stop works here too
 skillgate install gemini-cli
+skillgate install qwen-code        # approve the project hook in Qwen Code once
 skillgate install cursor
 skillgate install devin            # Devin Desktop (formerly Windsurf) and the Devin CLI
 skillgate install antigravity      # the Antigravity CLI (agy)
@@ -195,6 +196,11 @@ when its hook fails, and the hook exits 2 when the gate cannot run.
 reads it: `.factory/hooks.json` when the project has one, else the `hooks` key of
 `.factory/settings.json`. `doctor droid` reports the hook as not configured once a
 `.factory/hooks.json` appears without it, since Droid then ignores the settings hook.
+
+`install qwen-code` adds a `PreToolUse` hook on `run_shell_command` to
+`.qwen/settings.json`. Qwen Code runs a project hook after you approve it (or trust
+the folder), and lets a call through when a hook fails with any code but 2, so the
+hook turns every failure of the gate into exit 2.
 
 A symlinked config file (a dotfiles `.claude/settings.json`, say) is refused by
 default, so a link committed to a repository cannot redirect the install into a

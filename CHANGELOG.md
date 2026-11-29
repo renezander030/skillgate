@@ -11,6 +11,9 @@
   `Execute` shell tool, written to `.factory/hooks.json` when the project has one and to
   `.factory/settings.json` otherwise, checked by `doctor droid`. `gate` judges an `Execute`
   call as a shell command; before, it allowed it as an ungated tool.
+- `skillgate install qwen-code` gates Qwen Code: a fail-closed `PreToolUse` hook on
+  `run_shell_command` (plus `gatedTools`) in `.qwen/settings.json`, checked by
+  `doctor qwen-code`. Qwen Code asks once before it runs a project hook.
 
 ### Fixed
 - A finish-line command inside a shell control structure is gated: `if ...; then git push; fi`,
