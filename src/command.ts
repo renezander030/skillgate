@@ -527,14 +527,44 @@ function stdinCommands(segments: string[]): string[] {
   });
 }
 
+/**
+ * A segment as a POSIX shell reads its backslashes: unquoted, `\x` is `x` (`git pu\sh` runs `git push`); in
+ * double quotes only `\$`, `` \` ``, `\"` and `\\` lose the backslash; in single quotes nothing changes.
+ * PowerShell and cmd.exe keep backslashes (Windows paths), so the segment is judged both ways.
+ */
+function posixUnescaped(raw: string): string {
+  let out = "";
+  let quote = "";
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote === "'") {
+      if (ch === "'") quote = "";
+      out += ch;
+    } else if (ch === "\\" && i + 1 < raw.length && (!quote || /[$`"\\]/.test(raw[i + 1]))) {
+      out += raw[++i];
+    } else {
+      if (ch === quote) quote = "";
+      else if (!quote && (ch === "'" || ch === '"')) quote = ch;
+      out += ch;
+    }
+  }
+  return out;
+}
+
 export function analyzeCommand(command: string, patterns: string[] = []): CommandMatch {
   const segments: CommandSegment[] = [];
   const vars = new Map<string, string>();
   const heredocs: Heredoc[] = [];
   const pending = splitCommand(command, heredocs);
   pending.push(...heredocCommands(heredocs, pending), ...stdinCommands(pending), ...braceBodies(command));
+  const seen = new Set(pending);
   for (let i = 0; i < pending.length; i++) {
     const raw = pending[i];
+    const unescaped = raw.includes("\\") ? posixUnescaped(raw) : raw;
+    if (!seen.has(unescaped)) {
+      seen.add(unescaped);
+      pending.push(unescaped);
+    }
     const tokens = tokenizeCommand(raw);
     if (tokens.length && tokens.every((token) => ASSIGNMENT.test(token))) {
       for (const token of tokens) {

@@ -36,6 +36,9 @@
   script as an argument or piped in), `powershell -EncodedCommand` (the script is decoded
   and judged) and `Start-Process` (`start`, `saps`) with `-FilePath`/`-ArgumentList` or
   operands.
+- A backslash a POSIX shell drops no longer hides a finish line: `git pu\sh`, `g\it push` and
+  `n\pm publish` are read as the commands they run. Windows paths such as
+  `C:\tools\git.exe push` still match as before.
 
 ## 0.16.1 - 2026-11-23
 

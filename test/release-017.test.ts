@@ -241,3 +241,18 @@ test("PowerShell's own ways to run a command are matched: Invoke-Expression, -En
     assert.equal(matches(command), false, command);
   }
 });
+
+test("a backslash a POSIX shell drops does not hide a finish line, and Windows paths still match", () => {
+  for (const [command, pattern] of [
+    ["git pu\\sh", "git push"],
+    ["g\\it push", "git push"],
+    ["gi\\t push origin main", "git push"],
+    ["n\\pm publish", "npm publish"],
+    ["npm pub\\lish --access public", "npm publish"],
+    ["s\\udo git push", "git push"],
+    ["\\git push", "git push"],
+    ["C:\\tools\\git.exe push", "git push"],
+    ["& C:\\Git\\cmd\\git.exe push", "git push"],
+  ]) assert.equal(matches(command, pattern), true, command);
+  for (const command of ["git status", "echo pu\\sh", "git p\\ull"]) assert.equal(matches(command), false, command);
+});
