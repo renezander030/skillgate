@@ -166,6 +166,7 @@ skillgate install copilot-cli      # GitHub Copilot CLI and its cloud agent; --s
 skillgate install gemini-cli
 skillgate install cursor
 skillgate install devin            # Devin Desktop (formerly Windsurf) and the Devin CLI
+skillgate install antigravity      # the Antigravity CLI (agy)
 skillgate install opencode
 skillgate install github-actions
 skillgate install pre-commit
@@ -183,6 +184,11 @@ hooks. If another installation is active, retry after it finishes.
 
 `install devin` writes `.devin/hooks.v1.json` with a `PreToolUse` hook on Devin's
 `exec` shell tool; `gate` judges an `exec` call as a shell command.
+
+`install antigravity` writes `.agents/hooks.json` with a `PreToolUse` hook that sees
+every tool call; `gate` judges `run_command` as a shell command, any other tool by
+`gatedTools`, and answers in agy's `{"decision": ...}` JSON. agy refuses a tool call
+when its hook fails, and the hook exits 2 when the gate cannot run.
 
 A symlinked config file (a dotfiles `.claude/settings.json`, say) is refused by
 default, so a link committed to a repository cannot redirect the install into a

@@ -71,3 +71,32 @@ test("gate blocks git push wrapped in an if block, exit 2", t => {
   const r = gate(dir, ["--command", "if git diff --quiet; then git push; fi"]);
   assert.equal(r.status, 2, r.stderr);
 });
+
+const agyPayload = (dir: string, name: string, args: Record<string, unknown>) =>
+  JSON.stringify({ hookEventName: "PreToolUse", cwd: dir, workspacePaths: [dir], toolCall: { name, args } });
+
+test("install antigravity registers a fail-closed PreToolUse hook in .agents/hooks.json, idempotently", t => {
+  const dir = project(t, { ".agents/hooks.json": JSON.stringify({ mine: { PreToolUse: [{ matcher: "*", hooks: [{ command: "true" }] }] } }) });
+  const first = installIntegration("antigravity", dir);
+  assert.equal(first.changed, true);
+  const data = JSON.parse(fs.readFileSync(path.join(dir, ".agents", "hooks.json"), "utf8"));
+  assert.deepEqual(data.mine, { PreToolUse: [{ matcher: "*", hooks: [{ command: "true" }] }] }, "other definitions are kept");
+  const [entry] = data.skillgate.PreToolUse;
+  assert.equal(entry.matcher, "*");
+  assert.match(entry.hooks[0].command, /@reneza\/skillgate@[^ ]+ gate --timeout 540000 --format gemini \|\| exit 2$/);
+  assert.equal(entry.hooks[0].timeout, 600);
+  assert.equal(installIntegration("antigravity", dir).changed, false);
+  const doctor = spawnSync(process.execPath, [CLI, "doctor", "antigravity"], { cwd: dir, encoding: "utf8" });
+  assert.equal(doctor.status, 0, doctor.stdout + doctor.stderr);
+});
+
+test("gate judges an Antigravity run_command call as a shell command and answers in its JSON protocol", t => {
+  const dir = project(t);
+  const push = gate(dir, ["--format", "gemini"], agyPayload(dir, "run_command", { CommandLine: "git push origin main", Cwd: dir }));
+  assert.equal(push.status, 0);
+  assert.equal(JSON.parse(push.stdout).decision, "deny");
+  const status = gate(dir, ["--format", "gemini"], agyPayload(dir, "run_command", { CommandLine: "git status" }));
+  assert.deepEqual(JSON.parse(status.stdout), { decision: "allow" });
+  const write = gate(dir, ["--format", "gemini"], agyPayload(dir, "write_file", { Path: "x", Content: "y" }));
+  assert.deepEqual(JSON.parse(write.stdout), { decision: "allow" }, "a non-shell tool outside gatedTools is allowed");
+});

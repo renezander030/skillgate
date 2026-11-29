@@ -5,7 +5,7 @@
  */
 
 /** Shell tool names across agents; their calls are judged as commands by `finishLine`. */
-export const SHELL_TOOLS = new Set(["Bash", "bash", "run_shell_command", "shell", "local_shell", "exec_command", "exec"]);
+export const SHELL_TOOLS = new Set(["Bash", "bash", "run_shell_command", "shell", "local_shell", "exec_command", "exec", "run_command"]);
 
 /** A hook payload: parsed JSON when the text is JSON, else the raw text. */
 export interface HookPayload {
@@ -30,7 +30,7 @@ export function parsePayload(text: string): HookPayload {
 export function payloadCommand(payload: HookPayload): string {
   const o = payload.data;
   if (!o) return payload.raw;
-  return String(o?.tool_input?.command ?? o?.command ?? o?.params?.command ?? o?.tool_input?.cmd ?? payload.raw);
+  return String(o?.tool_input?.command ?? o?.command ?? o?.params?.command ?? o?.tool_input?.cmd ?? o?.toolCall?.args?.CommandLine ?? payload.raw);
 }
 
 /** Overrides from the command line, read only when they decide the answer (a flag is read lazily, as `gate` did). */
@@ -48,7 +48,8 @@ export interface ActionOverrides {
 export function hookAction(payload: HookPayload, overrides: ActionOverrides = {}): { tool?: string; command: string } {
   if (overrides.stop) return { command: "" };
   const commandOption = overrides.command?.();
-  const payloadTool = typeof payload.data?.tool_name === "string" ? payload.data.tool_name : undefined;
+  const named = payload.data?.tool_name ?? payload.data?.toolCall?.name;
+  const payloadTool = typeof named === "string" ? named : undefined;
   const tool = commandOption != null
     ? undefined
     : overrides.tool?.() ?? (payloadTool && !SHELL_TOOLS.has(payloadTool) ? payloadTool : undefined);

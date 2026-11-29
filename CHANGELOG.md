@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- `skillgate install antigravity` gates the Antigravity CLI (`agy`): a fail-closed
+  `PreToolUse` hook in `.agents/hooks.json`, checked by `doctor antigravity`. `gate` reads
+  agy's `toolCall` payload, judges a `run_command` call as a shell command and answers in
+  agy's JSON; before, it allowed every `run_command` call as an ungated tool.
+
 ### Fixed
 - A finish-line command inside a shell control structure is gated: `if ...; then git push; fi`,
   `for`/`while`/`until` loops, `! git push`, `case` arms, `{ git push; }` groups, function bodies,
