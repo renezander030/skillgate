@@ -217,3 +217,27 @@ test("the Windows hook body exits 2 when the gate cannot run and passes the gate
   assert.equal(run("false"), 2);
   assert.equal(run("true"), 0);
 });
+
+const encoded = (script: string) => Buffer.from(script, "utf16le").toString("base64");
+
+test("PowerShell's own ways to run a command are matched: Invoke-Expression, -EncodedCommand, Start-Process", () => {
+  for (const command of [
+    "Invoke-Expression 'git push'",
+    "iex \"git push origin main\"",
+    "Invoke-Expression -Command 'git push'",
+    "'git push' | iex",
+    "echo 'git push' | Invoke-Expression",
+    "Write-Output 'git push' | iex",
+    `powershell -EncodedCommand ${encoded("git push origin main")}`,
+    `pwsh -NoProfile -enc ${encoded("git push")}`,
+    `powershell.exe -e ${encoded("git push")}`,
+    "Start-Process git -ArgumentList push",
+    "Start-Process -FilePath git -ArgumentList 'push origin main' -Wait",
+    "Start-Process git -ArgumentList 'push','origin','main'",
+    "start git push",
+    "saps -NoNewWindow git push",
+  ]) assert.equal(matches(command), true, command);
+  for (const command of ["Start-Process notepad", "iex 'git status'", `powershell -EncodedCommand ${encoded("git status")}`, "'git push' | Out-File notes.txt"]) {
+    assert.equal(matches(command), false, command);
+  }
+});

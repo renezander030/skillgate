@@ -363,9 +363,58 @@ function substitute(tokens: string[], vars: Map<string, string>): string[] {
   });
 }
 
+/** PowerShell's eval: `Invoke-Expression` and its alias `iex`. */
+const INVOKE_EXPRESSION = new Set(["invoke-expression", "iex"]);
+/** `Start-Process` (aliases `start`, `saps`) options that take a value; the rest are switches. */
+const START_PROCESS_VALUES = new Set(["-filepath", "-argumentlist", "-workingdirectory", "-verb", "-windowstyle", "-credential",
+  "-redirectstandardinput", "-redirectstandardoutput", "-redirectstandarderror", "-environment"]);
+
+/** `-EncodedCommand` and the prefixes PowerShell accepts for it (`-e`, `-ec`, `-enc`, ...). */
+function isEncodedCommandFlag(token: string): boolean {
+  const value = token.toLowerCase();
+  return value === "-ec" || (value.length >= 2 && "-encodedcommand".startsWith(value));
+}
+
+/** The script of `powershell -EncodedCommand <base64>`: UTF-16LE text, or null when it does not decode. */
+function decodedScript(value: string | undefined): string | null {
+  if (!value || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return null;
+  const text = Buffer.from(value, "base64").toString("utf16le");
+  return text.trim() ? text : null;
+}
+
+/** The program and arguments `Start-Process` starts: `-FilePath`/first operand, `-ArgumentList`/second operand. */
+function startedProcess(tokens: string[]): string[] {
+  if (!tokens.length || !["start-process", "start", "saps"].includes(executableName(tokens[0]))) return [];
+  const operands: string[] = [];
+  let file: string | undefined;
+  let list: string | undefined;
+  for (let i = 1; i < tokens.length; i++) {
+    const option = tokens[i].toLowerCase();
+    if (option.startsWith("-") && option.length > 1) {
+      const value = START_PROCESS_VALUES.has(option) ? tokens[++i] : undefined;
+      if (option === "-filepath") file = value;
+      if (option === "-argumentlist") list = value;
+    } else operands.push(tokens[i]);
+  }
+  file ??= operands.shift();
+  list ??= operands.length ? operands.join(" ") : undefined;
+  return file ? [[file, ...(list ? [list.split(",").join(" ")] : [])].join(" ")] : [];
+}
+
 function nestedShellCommands(tokens: string[]): string[] {
-  if (!tokens.length || !SHELLS.has(executableName(tokens[0]))) return [];
-  if (executableName(tokens[0]) === "eval") return tokens.length > 1 ? [tokens.slice(1).join(" ")] : [];
+  if (!tokens.length) return [];
+  const program = executableName(tokens[0]);
+  if (INVOKE_EXPRESSION.has(program)) {
+    const script = tokens.slice(1).filter((token) => token.toLowerCase() !== "-command");
+    return script.length ? [script.join(" ")] : [];
+  }
+  if (!SHELLS.has(program)) return [];
+  if (program === "eval") return tokens.length > 1 ? [tokens.slice(1).join(" ")] : [];
+  if (program === "powershell" || program === "pwsh") {
+    const flag = tokens.findIndex(isEncodedCommandFlag);
+    const script = flag >= 0 ? decodedScript(tokens[flag + 1]) : null;
+    if (script) return [script];
+  }
   const flag = tokens.findIndex((token) => {
     const value = token.toLowerCase();
     return value === "-command" || value === "/c" || /^-[a-z]*c[a-z]*$/.test(value);
@@ -436,6 +485,7 @@ function shellReadsStdin(segments: string[]): boolean {
     return tokens.some((token, i) => {
       const name = executableName(token);
       if (name === "ssh") return true;
+      if (INVOKE_EXPRESSION.has(name)) return nestedShellCommands(tokens.slice(i)).length === 0;
       if (!SHELLS.has(name) || name === "eval") return false;
       return nestedShellCommands(tokens.slice(i)).length === 0;
     });
@@ -451,6 +501,7 @@ function heredocCommands(heredocs: Heredoc[], segments: string[]): string[] {
 /** What `echo` or `printf` writes, as text: `printf`'s `\n` escapes become lines, a `%s` format prints its arguments. */
 function printedText(tokens: string[]): string | null {
   const name = executableName(tokens[0] ?? "");
+  if (name === "write-output") return tokens.slice(1).join("\n");
   if (name === "echo") return tokens.slice(1).filter((token, i, all) => !(/^-[neE]+$/.test(token) && all.slice(0, i).every((t) => /^-[neE]+$/.test(t)))).join(" ").replace(/\\n/g, "\n");
   if (name !== "printf" || tokens.length < 2) return null;
   const [format, ...args] = tokens.slice(1);
@@ -465,7 +516,8 @@ function stdinCommands(segments: string[]): string[] {
   if (!shellReadsStdin(segments)) return [];
   return segments.flatMap((raw) => {
     const tokens = tokenizeCommand(raw);
-    const printed = printedText(tokens);
+    // PowerShell writes a bare string to the pipeline: `'git push' | iex`.
+    const printed = /^['"]/.test(raw) && tokens.length === 1 ? tokens[0] : printedText(tokens);
     if (printed != null) return splitCommand(printed);
     if (!shellReadsStdin([raw])) return [];
     const at = tokens.findIndex((token) => token.startsWith("<<<"));
@@ -493,7 +545,7 @@ export function analyzeCommand(command: string, patterns: string[] = []): Comman
     const unwrapped = unwrap(substitute(tokenizeCommand(resolveLookups(raw)), vars));
     const normalized = canonicalize(unwrapped);
     segments.push({ raw, tokens, normalized });
-    pending.push(...nestedShellCommands(unwrapped), ...findExecCommands(unwrapped), ...commandSubstitutions(raw));
+    pending.push(...nestedShellCommands(unwrapped), ...findExecCommands(unwrapped), ...startedProcess(unwrapped), ...commandSubstitutions(raw));
   }
 
   const matchedPatterns: string[] = [];

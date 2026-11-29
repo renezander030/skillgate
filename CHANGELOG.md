@@ -32,6 +32,10 @@
 - Text a shell reads on stdin is matched: `echo git push | sh`, `printf '...' | bash -s` and a
   here-string (`bash <<< 'git push'`). Text that no shell reads (`echo git push | grep push`,
   `cat <<< ...`) is still data.
+- PowerShell's own ways to run a command are matched: `Invoke-Expression`/`iex` (with the
+  script as an argument or piped in), `powershell -EncodedCommand` (the script is decoded
+  and judged) and `Start-Process` (`start`, `saps`) with `-FilePath`/`-ArgumentList` or
+  operands.
 
 ## 0.16.1 - 2026-11-23
 
