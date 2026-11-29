@@ -24,6 +24,9 @@
   `for`/`while`/`until` loops, `! git push`, `case` arms, `{ git push; }` groups, function bodies,
   and PowerShell script blocks (`if (...) { git push }`, `& { git push }`, `Invoke-Command { ... }`).
   Before, the leading keyword or brace hid the command and `gate` allowed it.
+- Text a shell reads on stdin is matched: `echo git push | sh`, `printf '...' | bash -s` and a
+  here-string (`bash <<< 'git push'`). Text that no shell reads (`echo git push | grep push`,
+  `cat <<< ...`) is still data.
 
 ## 0.16.1 - 2026-11-23
 

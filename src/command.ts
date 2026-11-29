@@ -448,12 +448,39 @@ function heredocCommands(heredocs: Heredoc[], segments: string[]): string[] {
   return heredocs.filter((doc) => !doc.quoted).flatMap((doc) => commandSubstitutions(doc.body.replace(/['"]/g, " ")));
 }
 
+/** What `echo` or `printf` writes, as text: `printf`'s `\n` escapes become lines, a `%s` format prints its arguments. */
+function printedText(tokens: string[]): string | null {
+  const name = executableName(tokens[0] ?? "");
+  if (name === "echo") return tokens.slice(1).filter((token, i, all) => !(/^-[neE]+$/.test(token) && all.slice(0, i).every((t) => /^-[neE]+$/.test(t)))).join(" ").replace(/\\n/g, "\n");
+  if (name !== "printf" || tokens.length < 2) return null;
+  const [format, ...args] = tokens.slice(1);
+  return (format.includes("%") ? args.join("\n") : format).replace(/\\n/g, "\n");
+}
+
+/**
+ * Commands a shell reads on stdin: what `echo`/`printf` pipes into it (`echo git push | sh`) and a here-string
+ * (`bash <<< 'git push'`). Like a here-document, the text counts only when a shell may read it.
+ */
+function stdinCommands(segments: string[]): string[] {
+  if (!shellReadsStdin(segments)) return [];
+  return segments.flatMap((raw) => {
+    const tokens = tokenizeCommand(raw);
+    const printed = printedText(tokens);
+    if (printed != null) return splitCommand(printed);
+    if (!shellReadsStdin([raw])) return [];
+    const at = tokens.findIndex((token) => token.startsWith("<<<"));
+    if (at < 0) return [];
+    const text = tokens[at] === "<<<" ? tokens[at + 1] : tokens[at].slice(3);
+    return text ? splitCommand(text.replace(/\\n/g, "\n")) : [];
+  });
+}
+
 export function analyzeCommand(command: string, patterns: string[] = []): CommandMatch {
   const segments: CommandSegment[] = [];
   const vars = new Map<string, string>();
   const heredocs: Heredoc[] = [];
   const pending = splitCommand(command, heredocs);
-  pending.push(...heredocCommands(heredocs, pending), ...braceBodies(command));
+  pending.push(...heredocCommands(heredocs, pending), ...stdinCommands(pending), ...braceBodies(command));
   for (let i = 0; i < pending.length; i++) {
     const raw = pending[i];
     const tokens = tokenizeCommand(raw);

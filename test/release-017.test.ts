@@ -168,3 +168,17 @@ test("gate judges a Claude Code PowerShell call as a shell command", t => {
   assert.equal(gate(dir, [], payload("git push origin main")).status, 2);
   assert.equal(gate(dir, [], payload("Get-ChildItem")).status, 0);
 });
+
+test("text a shell reads on stdin is matched: echo or printf piped into a shell, and a here-string", () => {
+  for (const command of [
+    "echo git push | sh",
+    "echo 'git push origin main' | bash",
+    "printf 'git add -A\\ngit push\\n' | bash -s",
+    "printf '%s\\n' 'git push' | sh",
+    "bash <<< 'git push'",
+    "sh <<<\"git push origin main\"",
+  ]) assert.equal(matches(command), true, command);
+  for (const command of ["echo git push | grep push", "echo 'git push' > notes.txt", "cat <<< 'git push'", "grep -c x <<< 'git push'"]) {
+    assert.equal(matches(command), false, command);
+  }
+});
