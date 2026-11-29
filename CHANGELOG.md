@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+- A finish-line command inside a shell control structure is gated: `if ...; then git push; fi`,
+  `for`/`while`/`until` loops, `! git push`, `case` arms, `{ git push; }` groups, function bodies,
+  and PowerShell script blocks (`if (...) { git push }`, `& { git push }`, `Invoke-Command { ... }`).
+  Before, the leading keyword or brace hid the command and `gate` allowed it.
+
 ## 0.16.1 - 2026-11-23
 
 ### Added

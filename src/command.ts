@@ -198,8 +198,57 @@ export function tokenizeCommand(segment: string): string[] {
   return out;
 }
 
-function unwrap(tokens: string[]): string[] {
+/** Shell words that open or continue a control structure; the command follows them. */
+const CONTROL_WORDS = new Set(["if", "then", "elif", "else", "do", "while", "until", "!", "{", "}"]);
+
+/**
+ * Where the command starts after a segment's control-structure syntax: `if`/`then`/`do`/`while`/`until`/`!`,
+ * a brace, a `case WORD in` header, a case arm's `pattern)` and a function header (`f()`, `function f`).
+ */
+function commandStart(tokens: string[]): number {
   let i = 0;
+  for (;;) {
+    const word = tokens[i];
+    if (word == null) return i;
+    if (CONTROL_WORDS.has(word)) i++;
+    else if (word === "case" && tokens[i + 2] === "in") i += 3;
+    else if (word === "function" && tokens[i + 1]) i += tokens[i + 2] === "()" ? 3 : 2;
+    else if (/^[A-Za-z_][\w.:-]*\(\)\{?$/.test(word)) i++;
+    else if (i + 1 < tokens.length && /^\(?[^()\s]*\)$/.test(word)) i++;
+    else return i;
+  }
+}
+
+/**
+ * The bodies of unquoted `{ ... }` blocks: a group or function body in POSIX shells, a script block in
+ * PowerShell (`& { }`, `if (...) { }`, `Invoke-Command { }`). `${NAME}` and empty `{}` are not blocks.
+ */
+function braceBodies(command: string): string[] {
+  const out: string[] = [];
+  const opens: number[] = [];
+  let quote = "";
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (ch === "\\" && quote !== "'") {
+      i++;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === "{" && command[i - 1] !== "$") opens.push(i);
+    else if (ch === "}" && opens.length) {
+      const body = command.slice(opens.pop()! + 1, i).trim();
+      if (body) out.push(body);
+    }
+  }
+  return out;
+}
+
+function unwrap(tokens: string[]): string[] {
+  let i = commandStart(tokens);
   while (i < tokens.length) {
     while (i < tokens.length && ASSIGNMENT.test(tokens[i])) i++;
     if (i >= tokens.length) break;
@@ -404,7 +453,7 @@ export function analyzeCommand(command: string, patterns: string[] = []): Comman
   const vars = new Map<string, string>();
   const heredocs: Heredoc[] = [];
   const pending = splitCommand(command, heredocs);
-  pending.push(...heredocCommands(heredocs, pending));
+  pending.push(...heredocCommands(heredocs, pending), ...braceBodies(command));
   for (let i = 0; i < pending.length; i++) {
     const raw = pending[i];
     const tokens = tokenizeCommand(raw);
