@@ -207,6 +207,10 @@ default, so a link committed to a repository cannot redirect the install into a
 file elsewhere. Pass `--follow-symlinks` to write through the link to the regular
 file it names; the link stays in place. A dangling link is refused either way.
 
+Codex runs hook commands through PowerShell on Windows, so `install codex` also
+writes each hook's `commandWindows`: the same gate as one `cmd.exe /d /s /c "..."`
+line, which Windows PowerShell 5.1 (it has no `||`) and cmd.exe both run.
+
 Agent hooks are installed **fail-closed**: if the gate itself cannot run (npx
 missing, offline, registry error), the hook blocks instead of letting the command
 through, and it gets a 10-minute budget so a slow test suite doesn't time out into

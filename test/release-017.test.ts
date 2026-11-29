@@ -182,3 +182,38 @@ test("text a shell reads on stdin is matched: echo or printf piped into a shell,
     assert.equal(matches(command), false, command);
   }
 });
+
+test("install codex gives every hook a commandWindows that Windows PowerShell 5.1 and cmd.exe both parse", t => {
+  const dir = project(t);
+  installIntegration("codex", dir, { stop: true });
+  const file = path.join(dir, ".codex", "hooks.json");
+  const hooks = JSON.parse(fs.readFileSync(file, "utf8")).hooks;
+  for (const event of ["PreToolUse", "Stop"]) {
+    const hook = hooks[event][0].hooks[0];
+    assert.match(hook.command, /\|\| /, "the POSIX command is kept");
+    const windows: string = hook.commandWindows;
+    const body = /^cmd\.exe \/d \/s \/c "(.*)"$/.exec(windows)?.[1];
+    assert.ok(body, `${event}: ${windows}`);
+    assert.doesNotMatch(body!, /["$`]/, "PowerShell passes the quoted body to cmd.exe unchanged");
+    assert.match(body!, /^npx --yes @reneza\/skillgate@[^ ]+ gate --timeout 540000.* \|\| exit 2$/);
+  }
+  assert.match(hooks.Stop[0].hooks[0].commandWindows, /--event stop --format claude-stop \|\| exit 2"$/);
+  assert.equal(spawnSync(process.execPath, [CLI, "doctor", "codex"], { cwd: dir, encoding: "utf8" }).status, 0);
+  const data = JSON.parse(fs.readFileSync(file, "utf8"));
+  delete data.hooks.PreToolUse[0].hooks[0].commandWindows;
+  fs.writeFileSync(file, JSON.stringify(data));
+  const doctor = spawnSync(process.execPath, [CLI, "doctor", "codex"], { cwd: dir, encoding: "utf8" });
+  assert.equal(doctor.status, 1);
+  assert.match(doctor.stdout, /Windows/);
+});
+
+test("the Windows hook body exits 2 when the gate cannot run and passes the gate's own exit code through", t => {
+  const dir = project(t);
+  installIntegration("codex", dir);
+  const windows: string = JSON.parse(fs.readFileSync(path.join(dir, ".codex", "hooks.json"), "utf8")).hooks.PreToolUse[0].hooks[0].commandWindows;
+  const body = /^cmd\.exe \/d \/s \/c "(.*)"$/.exec(windows)![1];
+  // cmd.exe and POSIX sh read `a || exit 2` alike; run the body with the package call swapped for stand-ins.
+  const run = (program: string) => spawnSync("sh", ["-c", body.replace(/^npx --yes \S+ gate/, program)], { encoding: "utf8" }).status;
+  assert.equal(run("false"), 2);
+  assert.equal(run("true"), 0);
+});

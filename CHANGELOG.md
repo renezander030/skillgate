@@ -20,6 +20,11 @@
   (and upgrades a Bash-only hook when re-run), `gate` judges a `PowerShell` call as a shell
   command, and `doctor claude-code` flags a hook that leaves PowerShell out. Before, a
   `git push` through the PowerShell tool never reached the hook.
+- Codex hooks fail closed on Windows: `install codex` adds a `commandWindows` to each hook,
+  one `cmd.exe /d /s /c "..."` line that Windows PowerShell 5.1 and cmd.exe both run, and
+  `doctor codex` flags a hook without it. Before, Codex ran the POSIX `... || exit 2` line
+  under PowerShell, where Windows PowerShell 5.1 cannot parse `||`, so the hook failed
+  without blocking.
 - A finish-line command inside a shell control structure is gated: `if ...; then git push; fi`,
   `for`/`while`/`until` loops, `! git push`, `case` arms, `{ git push; }` groups, function bodies,
   and PowerShell script blocks (`if (...) { git push }`, `& { git push }`, `Invoke-Command { ... }`).

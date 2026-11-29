@@ -103,6 +103,15 @@ function toolMatcher(shell: string, root: string): string {
 
 type Upsert = "added" | "updated" | "unchanged";
 
+/**
+ * The gate for a hook that runs under Windows PowerShell: Windows PowerShell 5.1 cannot parse `||`, so the hook
+ * hands cmd.exe one quoted line, which PowerShell and cmd.exe both pass unchanged (no `"`, `$` or backtick in it).
+ * Any failure to run the gate exits 2, as on POSIX shells.
+ */
+function windowsGateCommand(extra = ""): string {
+  return `cmd.exe /d /s /c "npx --yes ${packageRef()} gate ${TIMEOUT_FLAG}${extra}${FAIL_CLOSED}"`;
+}
+
 /** Add or replace this package's entry in one hook event list. */
 function upsertHook(hooks: Record<string, unknown>, event: string, entry: unknown, file: string): Upsert {
   hooks[event] ??= [];
@@ -133,12 +142,13 @@ function hookResult(target: IntegrationTarget, file: string, outcomes: Upsert[],
  * gets no matcher for Stop. `init` sets top-level fields the file needs before `hooks`.
  */
 function installGateHooks(target: IntegrationTarget, file: string, cwd: string, opts: InstallOptions,
-  entry: (command: string, matcher?: string) => unknown, init: (data: any) => void = () => {}): InstallResult {
+  entry: (command: string, matcher: string | undefined, windows: string) => unknown, init: (data: any) => void = () => {}): InstallResult {
   const data = readJson(file);
   init(data);
   data.hooks ??= {};
-  const outcomes = [upsertHook(data.hooks, "PreToolUse", entry(gateCommand(), toolMatcher(target === "claude-code" ? CLAUDE_SHELLS : "Bash", cwd)), file)];
-  if (opts.stop) outcomes.push(upsertHook(data.hooks, "Stop", entry(gateCommand(STOP_GATE)), file));
+  const shells = target === "claude-code" ? CLAUDE_SHELLS : "Bash";
+  const outcomes = [upsertHook(data.hooks, "PreToolUse", entry(gateCommand(), toolMatcher(shells, cwd), windowsGateCommand()), file)];
+  if (opts.stop) outcomes.push(upsertHook(data.hooks, "Stop", entry(gateCommand(STOP_GATE), undefined, windowsGateCommand(STOP_GATE)), file));
   return hookResult(target, file, outcomes, opts.stop ? "PreToolUse and Stop hooks" : "PreToolUse hook", data, opts);
 }
 
@@ -150,9 +160,10 @@ function installClaude(cwd: string, opts: InstallOptions): InstallResult {
 }
 
 function installCodex(cwd: string, opts: InstallOptions): InstallResult {
-  const result = installGateHooks("codex", path.join(cwd, ".codex", "hooks.json"), cwd, opts, (command, matcher) => ({
+  // Codex runs `commandWindows` in place of `command` on Windows, through PowerShell.
+  const result = installGateHooks("codex", path.join(cwd, ".codex", "hooks.json"), cwd, opts, (command, matcher, windows) => ({
     ...(matcher ? { matcher } : {}),
-    hooks: [{ type: "command", command, timeout: HOOK_TIMEOUT_SECONDS, statusMessage: "skillgate: checking definition of done" }],
+    hooks: [{ type: "command", command, commandWindows: windows, timeout: HOOK_TIMEOUT_SECONDS, statusMessage: "skillgate: checking definition of done" }],
   }));
   if (result.changed) result.detail += " — review and trust it in Codex before it runs";
   return result;
@@ -440,6 +451,7 @@ function integrationProblem(target: IntegrationTarget, file: string, marker: str
   if (failClosed && !text.includes(failClosed)) return `configured in ${rel} but fails open when the gate cannot run — ${reinstall}`;
   const missing = uncovered(target, text, root);
   if (missing.length) return `hook in ${rel} does not cover gatedTools ${missing.join(", ")} — ${reinstall}`;
+  if (target === "codex" && !codexWindowsCovered(file)) return `hook in ${rel} has no Windows command, so it fails open under Windows PowerShell — ${reinstall}`;
   if (target === "claude-code" && !claudeShellsCovered(file)) return `hook in ${rel} does not cover Claude Code's PowerShell tool — ${reinstall}`;
   if (target === "pre-commit" && !preCommitHealthy(file)) return `hook in ${rel} can skip commits — ${reinstall}`;
   if (STOP_TARGETS.includes(target) && !stopHookHealthy(file)) return `Stop hook in ${rel} needs Claude JSON output — re-run \`skillgate install ${target} --stop\``;
@@ -447,6 +459,16 @@ function integrationProblem(target: IntegrationTarget, file: string, marker: str
   const stale = stalePins(text);
   if (stale.length) return `${rel} pins ${PACKAGE}@${stale.join(", ")}, not this version (${EVALUATOR_VERSION}) — ${reinstall}`;
   return null;
+}
+
+/** Whether every Codex hook of this package carries the fail-closed Windows command. */
+function codexWindowsCovered(file: string): boolean {
+  try {
+    const events: Record<string, any[]> = readJson(file).hooks ?? {};
+    const hooks = Object.values(events).flat().flatMap((entry: any) => (Array.isArray(entry?.hooks) ? entry.hooks : []))
+      .filter((hook: any) => typeof hook?.command === "string" && hook.command.includes(MARKER));
+    return hooks.every((hook: any) => typeof hook.commandWindows === "string" && hook.commandWindows.includes(MARKER) && hook.commandWindows.endsWith(`${FAIL_CLOSED}"`));
+  } catch { return false; }
 }
 
 /** Whether a Claude Code PreToolUse hook of this package matches both shell tools. */
