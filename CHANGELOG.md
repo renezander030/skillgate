@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+## 0.17.0 - 2026-11-29
+
+### Added
+- `skillgate install antigravity` gates the Antigravity CLI (`agy`): a fail-closed
+  `PreToolUse` hook in `.agents/hooks.json`, checked by `doctor antigravity`. `gate` reads
+  agy's `toolCall` payload, judges a `run_command` call as a shell command and answers in
+  agy's JSON; before, it allowed every `run_command` call as an ungated tool.
+- `skillgate install droid` gates Factory Droid: a fail-closed `PreToolUse` hook on the
+  `Execute` shell tool, written to `.factory/hooks.json` when the project has one and to
+  `.factory/settings.json` otherwise, checked by `doctor droid`. `gate` judges an `Execute`
+  call as a shell command; before, it allowed it as an ungated tool.
+- `skillgate install qwen-code` gates Qwen Code: a fail-closed `PreToolUse` hook on
+  `run_shell_command` (plus `gatedTools`) in `.qwen/settings.json`, checked by
+  `doctor qwen-code`. Qwen Code asks once before it runs a project hook.
+
+### Fixed
+- Claude Code's PowerShell tool is gated: `install claude-code` matches `Bash|PowerShell`
+  (and upgrades a Bash-only hook when re-run), `gate` judges a `PowerShell` call as a shell
+  command, and `doctor claude-code` flags a hook that leaves PowerShell out. Before, a
+  `git push` through the PowerShell tool never reached the hook.
+- Codex hooks fail closed on Windows: `install codex` adds a `commandWindows` to each hook,
+  one `cmd.exe /d /s /c "..."` line that Windows PowerShell 5.1 and cmd.exe both run, and
+  `doctor codex` flags a hook without it. Before, Codex ran the POSIX `... || exit 2` line
+  under PowerShell, where Windows PowerShell 5.1 cannot parse `||`, so the hook failed
+  without blocking.
+- A finish-line command inside a shell control structure is gated: `if ...; then git push; fi`,
+  `for`/`while`/`until` loops, `! git push`, `case` arms, `{ git push; }` groups, function bodies,
+  and PowerShell script blocks (`if (...) { git push }`, `& { git push }`, `Invoke-Command { ... }`).
+  Before, the leading keyword or brace hid the command and `gate` allowed it.
+- Text a shell reads on stdin is matched: `echo git push | sh`, `printf '...' | bash -s` and a
+  here-string (`bash <<< 'git push'`). Text that no shell reads (`echo git push | grep push`,
+  `cat <<< ...`) is still data.
+- PowerShell's own ways to run a command are matched: `Invoke-Expression`/`iex` (with the
+  script as an argument or piped in), `powershell -EncodedCommand` (the script is decoded
+  and judged) and `Start-Process` (`start`, `saps`) with `-FilePath`/`-ArgumentList` or
+  operands.
+- A backslash a POSIX shell drops no longer hides a finish line: `git pu\sh`, `g\it push` and
+  `n\pm publish` are read as the commands they run. Windows paths such as
+  `C:\tools\git.exe push` still match as before.
+
 ## 0.16.1 - 2026-11-23
 
 ### Added

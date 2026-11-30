@@ -6,14 +6,11 @@ import { findSpecPath, loadSpec, specRoot, workspaceRoot } from "./spec.js";
 import { writeTextAtomic, withInstallLock } from "./files.js";
 import { EVALUATOR_VERSION } from "./receipt.js";
 
-export const INTEGRATION_TARGETS = ["claude-code", "codex", "copilot-cli", "gemini-cli", "cursor", "devin", "opencode", "github-actions", "pre-commit"] as const;
+export const INTEGRATION_TARGETS = ["claude-code", "codex", "copilot-cli", "gemini-cli", "qwen-code", "cursor", "devin", "antigravity", "droid", "opencode", "github-actions", "pre-commit"] as const;
 export type IntegrationTarget = (typeof INTEGRATION_TARGETS)[number];
 
 /** Agents whose Stop hook takes Claude's `decision: "block"` answer, so `--stop` can gate the end of a turn. */
 export const STOP_TARGETS: readonly IntegrationTarget[] = ["claude-code", "codex", "copilot-cli"];
-
-/** Agents whose hook matcher names tools, so it must also list the policy's `gatedTools`. */
-const TOOL_MATCHER_TARGETS: readonly IntegrationTarget[] = ["claude-code", "codex", "copilot-cli", "gemini-cli", "devin"];
 
 export interface InstallOptions {
   /** claude-code, codex, copilot-cli: also gate the agent's Stop event, so it cannot end a turn with unmet gates. */
@@ -24,6 +21,8 @@ export interface InstallOptions {
 
 /** Hook budget in seconds. Long enough for a test suite; a hook that times out fails open in most agents. */
 const HOOK_TIMEOUT_SECONDS = 600;
+/** Claude Code's shell tools: Bash, and PowerShell on Windows. */
+const CLAUDE_SHELLS = "Bash|PowerShell";
 export const GATE_TIMEOUT_MS = 540_000;
 /** The npm package every installed hook, plugin entry and workflow names; the doctor looks for it. */
 const PACKAGE = "@reneza/skillgate";
@@ -101,6 +100,15 @@ function toolMatcher(shell: string, root: string): string {
 
 type Upsert = "added" | "updated" | "unchanged";
 
+/**
+ * The gate for a hook that runs under Windows PowerShell: Windows PowerShell 5.1 cannot parse `||`, so the hook
+ * hands cmd.exe one quoted line, which PowerShell and cmd.exe both pass unchanged (no `"`, `$` or backtick in it).
+ * Any failure to run the gate exits 2, as on POSIX shells.
+ */
+function windowsGateCommand(extra = ""): string {
+  return `cmd.exe /d /s /c "npx --yes ${packageRef()} gate ${TIMEOUT_FLAG}${extra}${FAIL_CLOSED}"`;
+}
+
 /** Add or replace this package's entry in one hook event list. */
 function upsertHook(hooks: Record<string, unknown>, event: string, entry: unknown, file: string): Upsert {
   hooks[event] ??= [];
@@ -126,17 +134,28 @@ function hookResult(target: IntegrationTarget, file: string, outcomes: Upsert[],
 }
 
 /**
+ * Register one hook in an agent's JSON config: read the file, put this package's `entry` into the `event` list of
+ * the event map `events` picks from the data (`hooks` by default), and write the file only when that changed.
+ */
+function installHook(target: IntegrationTarget, file: string, opts: InstallOptions, event: string, entry: unknown,
+  events: (data: any) => Record<string, unknown> = (data) => (data.hooks ??= {})): InstallResult {
+  const data = readJson(file);
+  return hookResult(target, file, [upsertHook(events(data), event, entry, file)], `${event} hook`, data, opts);
+}
+
+/**
  * Register the gate on an agent's PreToolUse event (its shell tool plus `gatedTools`) and,
  * with `--stop`, on its Stop event. `entry` writes one hook in the agent's own format; it
  * gets no matcher for Stop. `init` sets top-level fields the file needs before `hooks`.
  */
 function installGateHooks(target: IntegrationTarget, file: string, cwd: string, opts: InstallOptions,
-  entry: (command: string, matcher?: string) => unknown, init: (data: any) => void = () => {}): InstallResult {
+  entry: (command: string, matcher: string | undefined, windows: string) => unknown, init: (data: any) => void = () => {}): InstallResult {
   const data = readJson(file);
   init(data);
   data.hooks ??= {};
-  const outcomes = [upsertHook(data.hooks, "PreToolUse", entry(gateCommand(), toolMatcher("Bash", cwd)), file)];
-  if (opts.stop) outcomes.push(upsertHook(data.hooks, "Stop", entry(gateCommand(STOP_GATE)), file));
+  const shells = target === "claude-code" ? CLAUDE_SHELLS : "Bash";
+  const outcomes = [upsertHook(data.hooks, "PreToolUse", entry(gateCommand(), toolMatcher(shells, cwd), windowsGateCommand()), file)];
+  if (opts.stop) outcomes.push(upsertHook(data.hooks, "Stop", entry(gateCommand(STOP_GATE), undefined, windowsGateCommand(STOP_GATE)), file));
   return hookResult(target, file, outcomes, opts.stop ? "PreToolUse and Stop hooks" : "PreToolUse hook", data, opts);
 }
 
@@ -148,9 +167,10 @@ function installClaude(cwd: string, opts: InstallOptions): InstallResult {
 }
 
 function installCodex(cwd: string, opts: InstallOptions): InstallResult {
-  const result = installGateHooks("codex", path.join(cwd, ".codex", "hooks.json"), cwd, opts, (command, matcher) => ({
+  // Codex runs `commandWindows` in place of `command` on Windows, through PowerShell.
+  const result = installGateHooks("codex", path.join(cwd, ".codex", "hooks.json"), cwd, opts, (command, matcher, windows) => ({
     ...(matcher ? { matcher } : {}),
-    hooks: [{ type: "command", command, timeout: HOOK_TIMEOUT_SECONDS, statusMessage: "skillgate: checking definition of done" }],
+    hooks: [{ type: "command", command, commandWindows: windows, timeout: HOOK_TIMEOUT_SECONDS, statusMessage: "skillgate: checking definition of done" }],
   }));
   if (result.changed) result.detail += " — review and trust it in Codex before it runs";
   return result;
@@ -170,27 +190,35 @@ function installCopilot(cwd: string, opts: InstallOptions): InstallResult {
 }
 
 function installGemini(cwd: string, opts: InstallOptions): InstallResult {
-  const file = path.join(cwd, ".gemini", "settings.json");
-  const data = readJson(file);
-  data.hooks ??= {};
-  const outcome = upsertHook(data.hooks, "BeforeTool", {
+  return installHook("gemini-cli", path.join(cwd, ".gemini", "settings.json"), opts, "BeforeTool", {
     matcher: toolMatcher("run_shell_command", cwd),
     hooks: [{ name: "skillgate", type: "command", command: gateCommand(" --format gemini"), timeout: HOOK_TIMEOUT_SECONDS * 1000 }],
-  }, file);
-  return hookResult("gemini-cli", file, [outcome], "BeforeTool hook", data, opts);
+  });
+}
+
+/**
+ * Qwen Code loads a project's hooks from `.qwen/settings.json`. Its shell tool is `run_shell_command`, only exit 2
+ * blocks (so the fail-closed fallback matters: any other failure lets the call run), and a command timeout under
+ * 1000 is read as seconds. A project hook runs once the user approves it or trusts the folder.
+ */
+function installQwen(cwd: string, opts: InstallOptions): InstallResult {
+  const result = installHook("qwen-code", path.join(cwd, ".qwen", "settings.json"), opts, "PreToolUse", {
+    matcher: toolMatcher("run_shell_command", cwd),
+    hooks: [{ type: "command", command: gateCommand(), timeout: HOOK_TIMEOUT_SECONDS }],
+  });
+  if (result.changed) result.detail += " — approve it in Qwen Code (or trust the folder) before it runs";
+  return result;
 }
 
 function installCursor(cwd: string, opts: InstallOptions): InstallResult {
-  const file = path.join(cwd, ".cursor", "hooks.json");
-  const data = readJson(file);
-  data.version ??= 1;
-  data.hooks ??= {};
-  const outcome = upsertHook(data.hooks, "beforeShellExecution", {
+  return installHook("cursor", path.join(cwd, ".cursor", "hooks.json"), opts, "beforeShellExecution", {
     command: gateCommand(" --format cursor"),
     timeout: HOOK_TIMEOUT_SECONDS,
     failClosed: true,
-  }, file);
-  return hookResult("cursor", file, [outcome], "beforeShellExecution hook", data, opts);
+  }, (data) => {
+    data.version ??= 1;
+    return (data.hooks ??= {});
+  });
 }
 
 /**
@@ -198,13 +226,42 @@ function installCursor(cwd: string, opts: InstallOptions): InstallResult {
  * file is the hooks object. Its shell tool is `exec`; a command hook that exits 2 denies the call.
  */
 function installDevin(cwd: string, opts: InstallOptions): InstallResult {
-  const file = path.join(cwd, ".devin", "hooks.v1.json");
-  const data = readJson(file);
-  const outcome = upsertHook(data, "PreToolUse", {
+  return installHook("devin", path.join(cwd, ".devin", "hooks.v1.json"), opts, "PreToolUse", {
     matcher: toolMatcher("exec", cwd),
     hooks: [{ type: "command", command: gateCommand(), timeout: HOOK_TIMEOUT_SECONDS }],
-  }, file);
-  return hookResult("devin", file, [outcome], "PreToolUse hook", data, opts);
+  }, (data) => data);
+}
+
+/**
+ * The Antigravity CLI (`agy`) loads a workspace's `.agents/hooks.json`: named definitions, each with its event
+ * lists. Every tool call reaches the hook (`*`), so `gate` judges `run_command` as a shell command and any other
+ * tool by `gatedTools`; it answers `{"decision": ...}` on stdout, and agy refuses the call when a hook fails.
+ */
+function installAntigravity(cwd: string, opts: InstallOptions): InstallResult {
+  return installHook("antigravity", path.join(cwd, ".agents", "hooks.json"), opts, "PreToolUse", {
+    matcher: "*",
+    hooks: [{ type: "command", command: gateCommand(" --format gemini"), timeout: HOOK_TIMEOUT_SECONDS }],
+  }, (data) => (data.skillgate ??= {}));
+}
+
+/**
+ * Factory Droid reads a project's hooks from `.factory/hooks.json` and, only while that file is absent, from the
+ * `hooks` key of `.factory/settings.json`. So the hook goes where Droid reads it. Its shell tool is `Execute`; a
+ * command hook that exits 2 denies the call.
+ */
+function droidConfig(cwd: string): string {
+  const hooks = path.join(cwd, ".factory", "hooks.json");
+  return fs.existsSync(hooks) ? hooks : path.join(cwd, ".factory", "settings.json");
+}
+
+function installDroid(cwd: string, opts: InstallOptions): InstallResult {
+  const file = droidConfig(cwd);
+  // hooks.json is an event map, at the top or (as Droid's guide writes it) under `hooks`; settings.json nests it.
+  const nested = path.basename(file) === "settings.json";
+  return installHook("droid", file, opts, "PreToolUse", {
+    matcher: toolMatcher("Execute", cwd),
+    hooks: [{ type: "command", command: gateCommand(), timeout: HOOK_TIMEOUT_SECONDS }],
+  }, (data) => (nested ? (data.hooks ??= {}) : data.hooks && typeof data.hooks === "object" ? data.hooks : data));
 }
 
 function installOpenCode(cwd: string, opts: InstallOptions): InstallResult {
@@ -308,26 +365,49 @@ function installPreCommit(cwd: string, opts: InstallOptions): InstallResult {
   return { target: "pre-commit", changed, file, detail: changed ? "installed or upgraded always-run pre-commit hook" : "hook already installed" };
 }
 
+/**
+ * Every integration in one place: how it installs, the config file `doctor` reads, the marker that shows the
+ * package there and the fallback that shows it fails closed, whether its matcher must name `gatedTools`, and any
+ * health rule of its own.
+ */
+interface Host {
+  install: (root: string, opts: InstallOptions) => InstallResult;
+  config: (root: string) => string;
+  marker: string;
+  failClosed?: string;
+  matchesTools?: boolean;
+  own?: { healthy: (file: string) => boolean; problem: string };
+}
+
+const HOOK = { marker: MARKER, failClosed: FAIL_CLOSED.trim() };
+const HOSTS: Record<IntegrationTarget, Host> = {
+  "claude-code": { install: installClaude, config: (root) => path.join(root, ".claude", "settings.json"), ...HOOK, matchesTools: true,
+    own: { healthy: (file) => claudeShellsCovered(file), problem: "does not cover Claude Code's PowerShell tool" } },
+  "codex": { install: installCodex, config: (root) => path.join(root, ".codex", "hooks.json"), ...HOOK, matchesTools: true,
+    own: { healthy: (file) => codexWindowsCovered(file), problem: "has no Windows command, so it fails open under Windows PowerShell" } },
+  "copilot-cli": { install: installCopilot, config: (root) => path.join(root, ".github", "hooks", "skillgate.json"), ...HOOK, matchesTools: true },
+  "gemini-cli": { install: installGemini, config: (root) => path.join(root, ".gemini", "settings.json"), ...HOOK, matchesTools: true },
+  "qwen-code": { install: installQwen, config: (root) => path.join(root, ".qwen", "settings.json"), ...HOOK, matchesTools: true },
+  "cursor": { install: installCursor, config: (root) => path.join(root, ".cursor", "hooks.json"), marker: MARKER, failClosed: '"failClosed": true' },
+  "devin": { install: installDevin, config: (root) => path.join(root, ".devin", "hooks.v1.json"), ...HOOK, matchesTools: true },
+  "antigravity": { install: installAntigravity, config: (root) => path.join(root, ".agents", "hooks.json"), ...HOOK },
+  "droid": { install: installDroid, config: droidConfig, ...HOOK, matchesTools: true },
+  "opencode": { install: installOpenCode, config: (root) => path.join(root, "opencode.json"), marker: PACKAGE },
+  "github-actions": { install: installGitHubActions, config: (root) => path.join(root, ".github", "workflows", "skillgate.yml"), marker: PACKAGE },
+  "pre-commit": { install: installPreCommit, config: (root) => path.join(root, ".pre-commit-config.yaml"), marker: PACKAGE,
+    own: { healthy: (file) => preCommitHealthy(file), problem: "can skip commits" } },
+};
+
 export function installIntegration(target: IntegrationTarget, cwd: string, opts: InstallOptions = {}): InstallResult {
   const root = workspaceRoot(findSpecPath(cwd), cwd);
   return withInstallLock(root, () => {
-    switch (target) {
-    case "claude-code": return installClaude(root, opts);
-    case "codex": return installCodex(root, opts);
-    case "copilot-cli": return installCopilot(root, opts);
-    case "gemini-cli": return installGemini(root, opts);
-    case "cursor": return installCursor(root, opts);
-    case "devin": return installDevin(root, opts);
-    case "opencode": return installOpenCode(root, opts);
-    case "github-actions": return installGitHubActions(root, opts);
-    case "pre-commit": return installPreCommit(root, opts);
-    }
+    return HOSTS[target].install(root, opts);
   });
 }
 
 /** Gated tools a target's hook matcher does not include (only agents whose hooks match tool names). */
 function uncovered(target: IntegrationTarget, text: string, root: string): string[] {
-  if (!TOOL_MATCHER_TARGETS.includes(target)) return [];
+  if (!HOSTS[target].matchesTools) return [];
   return gatedTools(root).filter((glob) => !text.includes(JSON.stringify(toolGlobToRegex(glob)).slice(1, -1)));
 }
 
@@ -345,20 +425,9 @@ export function doctor(cwd: string, targets: readonly IntegrationTarget[] = INTE
       checks.push({ id: "policy", ok: false, detail: error.message });
     }
   }
-  // [config file, marker, fail-closed marker (agent hooks only)]
-  const probes: Record<IntegrationTarget, [string, string, string?]> = {
-    "claude-code": [path.join(root, ".claude", "settings.json"), MARKER, FAIL_CLOSED.trim()],
-    "codex": [path.join(root, ".codex", "hooks.json"), MARKER, FAIL_CLOSED.trim()],
-    "copilot-cli": [path.join(root, ".github", "hooks", "skillgate.json"), MARKER, FAIL_CLOSED.trim()],
-    "gemini-cli": [path.join(root, ".gemini", "settings.json"), MARKER, FAIL_CLOSED.trim()],
-    "cursor": [path.join(root, ".cursor", "hooks.json"), MARKER, '"failClosed": true'],
-    "devin": [path.join(root, ".devin", "hooks.v1.json"), MARKER, FAIL_CLOSED.trim()],
-    "opencode": [path.join(root, "opencode.json"), PACKAGE],
-    "github-actions": [path.join(root, ".github", "workflows", "skillgate.yml"), PACKAGE],
-    "pre-commit": [path.join(root, ".pre-commit-config.yaml"), PACKAGE],
-  };
   for (const target of targets) {
-    const [file, marker, failClosed] = probes[target];
+    const { marker, failClosed } = HOSTS[target];
+    const file = HOSTS[target].config(root);
     const rel = path.relative(cwd, file);
     const problem = integrationProblem(target, file, marker, failClosed, rel, root);
     checks.push(problem ? { id: target, ok: false, detail: problem } : { id: target, ok: true, detail: `configured in ${rel}` });
@@ -376,12 +445,32 @@ function integrationProblem(target: IntegrationTarget, file: string, marker: str
   if (failClosed && !text.includes(failClosed)) return `configured in ${rel} but fails open when the gate cannot run — ${reinstall}`;
   const missing = uncovered(target, text, root);
   if (missing.length) return `hook in ${rel} does not cover gatedTools ${missing.join(", ")} — ${reinstall}`;
-  if (target === "pre-commit" && !preCommitHealthy(file)) return `hook in ${rel} can skip commits — ${reinstall}`;
+  const own = HOSTS[target].own;
+  if (own && !own.healthy(file)) return `hook in ${rel} ${own.problem} — ${reinstall}`;
   if (STOP_TARGETS.includes(target) && !stopHookHealthy(file)) return `Stop hook in ${rel} needs Claude JSON output — re-run \`skillgate install ${target} --stop\``;
   if (failClosed && !text.includes(TIMEOUT_FLAG)) return `hook in ${rel} lacks an internal timeout — ${reinstall}`;
   const stale = stalePins(text);
   if (stale.length) return `${rel} pins ${PACKAGE}@${stale.join(", ")}, not this version (${EVALUATOR_VERSION}) — ${reinstall}`;
   return null;
+}
+
+/** Whether every Codex hook of this package carries the fail-closed Windows command. */
+function codexWindowsCovered(file: string): boolean {
+  try {
+    const events: Record<string, any[]> = readJson(file).hooks ?? {};
+    const hooks = Object.values(events).flat().flatMap((entry: any) => (Array.isArray(entry?.hooks) ? entry.hooks : []))
+      .filter((hook: any) => typeof hook?.command === "string" && hook.command.includes(MARKER));
+    return hooks.every((hook: any) => typeof hook.commandWindows === "string" && hook.commandWindows.includes(MARKER) && hook.commandWindows.endsWith(`${FAIL_CLOSED}"`));
+  } catch { return false; }
+}
+
+/** Whether a Claude Code PreToolUse hook of this package matches both shell tools. */
+function claudeShellsCovered(file: string): boolean {
+  try {
+    const entries: any[] = readJson(file).hooks?.PreToolUse ?? [];
+    return entries.some((entry) => JSON.stringify(entry).includes(MARKER) && typeof entry?.matcher === "string"
+      && CLAUDE_SHELLS.split("|").every((tool) => new RegExp(`^(?:${entry.matcher})$`).test(tool)));
+  } catch { return false; }
 }
 
 function preCommitHealthy(file: string): boolean {

@@ -441,8 +441,9 @@ gatedTools: ["mcp__course__publish_*"]
 
 A call to a matching tool runs the gates like a finish-line command. Scope a gate
 to tools with `when.tool` (below). Hooks from `skillgate install claude-code`,
-`codex`, `copilot-cli` and `gemini-cli` include these tools in their matcher, and `doctor` reports
-a hook that does not. The opencode plugin checks `gatedTools` in
+`codex`, `copilot-cli`, `gemini-cli`, `qwen-code`, `devin` and `droid` include these tools in
+their matcher, and `doctor` reports a hook that does not. The Antigravity CLI hook sees every
+tool call and `gate` checks it against `gatedTools`. The opencode plugin checks `gatedTools` in
 `tool.execute.before`. Cursor's hook covers shell commands only.
 
 ## Conditional gates (`when`)

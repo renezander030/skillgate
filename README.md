@@ -164,8 +164,11 @@ skillgate install claude-code      # add --stop to also gate the end of the agen
 skillgate install codex            # --stop works here too
 skillgate install copilot-cli      # GitHub Copilot CLI and its cloud agent; --stop works here too
 skillgate install gemini-cli
+skillgate install qwen-code        # approve the project hook in Qwen Code once
 skillgate install cursor
 skillgate install devin            # Devin Desktop (formerly Windsurf) and the Devin CLI
+skillgate install antigravity      # the Antigravity CLI (agy)
+skillgate install droid            # Factory Droid
 skillgate install opencode
 skillgate install github-actions
 skillgate install pre-commit
@@ -184,10 +187,29 @@ hooks. If another installation is active, retry after it finishes.
 `install devin` writes `.devin/hooks.v1.json` with a `PreToolUse` hook on Devin's
 `exec` shell tool; `gate` judges an `exec` call as a shell command.
 
+`install antigravity` writes `.agents/hooks.json` with a `PreToolUse` hook that sees
+every tool call; `gate` judges `run_command` as a shell command, any other tool by
+`gatedTools`, and answers in agy's `{"decision": ...}` JSON. agy refuses a tool call
+when its hook fails, and the hook exits 2 when the gate cannot run.
+
+`install droid` adds a `PreToolUse` hook on Droid's `Execute` shell tool where Droid
+reads it: `.factory/hooks.json` when the project has one, else the `hooks` key of
+`.factory/settings.json`. `doctor droid` reports the hook as not configured once a
+`.factory/hooks.json` appears without it, since Droid then ignores the settings hook.
+
+`install qwen-code` adds a `PreToolUse` hook on `run_shell_command` to
+`.qwen/settings.json`. Qwen Code runs a project hook after you approve it (or trust
+the folder), and lets a call through when a hook fails with any code but 2, so the
+hook turns every failure of the gate into exit 2.
+
 A symlinked config file (a dotfiles `.claude/settings.json`, say) is refused by
 default, so a link committed to a repository cannot redirect the install into a
 file elsewhere. Pass `--follow-symlinks` to write through the link to the regular
 file it names; the link stays in place. A dangling link is refused either way.
+
+Codex runs hook commands through PowerShell on Windows, so `install codex` also
+writes each hook's `commandWindows`: the same gate as one `cmd.exe /d /s /c "..."`
+line, which Windows PowerShell 5.1 (it has no `||`) and cmd.exe both run.
 
 Agent hooks are installed **fail-closed**: if the gate itself cannot run (npx
 missing, offline, registry error), the hook blocks instead of letting the command
@@ -472,7 +494,7 @@ That is the whole integration. Whatever model you have configured, the gate is t
 ### Claude Code
 
 A `PreToolUse` deny on finish-line commands, calling the CLI. `skillgate install
-claude-code` writes it:
+claude-code` writes it, covering Bash and, on Windows, Claude Code's PowerShell tool:
 
 ```jsonc
 // .claude/settings.json
@@ -480,7 +502,7 @@ claude-code` writes it:
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [{ "type": "command", "command": "npx --yes @reneza/skillgate@<version> gate || exit 2", "timeout": 600 }]
       }
     ]

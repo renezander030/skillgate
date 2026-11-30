@@ -198,8 +198,57 @@ export function tokenizeCommand(segment: string): string[] {
   return out;
 }
 
-function unwrap(tokens: string[]): string[] {
+/** Shell words that open or continue a control structure; the command follows them. */
+const CONTROL_WORDS = new Set(["if", "then", "elif", "else", "do", "while", "until", "!", "{", "}"]);
+
+/**
+ * Where the command starts after a segment's control-structure syntax: `if`/`then`/`do`/`while`/`until`/`!`,
+ * a brace, a `case WORD in` header, a case arm's `pattern)` and a function header (`f()`, `function f`).
+ */
+function commandStart(tokens: string[]): number {
   let i = 0;
+  for (;;) {
+    const word = tokens[i];
+    if (word == null) return i;
+    if (CONTROL_WORDS.has(word)) i++;
+    else if (word === "case" && tokens[i + 2] === "in") i += 3;
+    else if (word === "function" && tokens[i + 1]) i += tokens[i + 2] === "()" ? 3 : 2;
+    else if (/^[A-Za-z_][\w.:-]*\(\)\{?$/.test(word)) i++;
+    else if (i + 1 < tokens.length && /^\(?[^()\s]*\)$/.test(word)) i++;
+    else return i;
+  }
+}
+
+/**
+ * The bodies of unquoted `{ ... }` blocks: a group or function body in POSIX shells, a script block in
+ * PowerShell (`& { }`, `if (...) { }`, `Invoke-Command { }`). `${NAME}` and empty `{}` are not blocks.
+ */
+function braceBodies(command: string): string[] {
+  const out: string[] = [];
+  const opens: number[] = [];
+  let quote = "";
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (ch === "\\" && quote !== "'") {
+      i++;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === "{" && command[i - 1] !== "$") opens.push(i);
+    else if (ch === "}" && opens.length) {
+      const body = command.slice(opens.pop()! + 1, i).trim();
+      if (body) out.push(body);
+    }
+  }
+  return out;
+}
+
+function unwrap(tokens: string[]): string[] {
+  let i = commandStart(tokens);
   while (i < tokens.length) {
     while (i < tokens.length && ASSIGNMENT.test(tokens[i])) i++;
     if (i >= tokens.length) break;
@@ -314,9 +363,58 @@ function substitute(tokens: string[], vars: Map<string, string>): string[] {
   });
 }
 
+/** PowerShell's eval: `Invoke-Expression` and its alias `iex`. */
+const INVOKE_EXPRESSION = new Set(["invoke-expression", "iex"]);
+/** `Start-Process` (aliases `start`, `saps`) options that take a value; the rest are switches. */
+const START_PROCESS_VALUES = new Set(["-filepath", "-argumentlist", "-workingdirectory", "-verb", "-windowstyle", "-credential",
+  "-redirectstandardinput", "-redirectstandardoutput", "-redirectstandarderror", "-environment"]);
+
+/** `-EncodedCommand` and the prefixes PowerShell accepts for it (`-e`, `-ec`, `-enc`, ...). */
+function isEncodedCommandFlag(token: string): boolean {
+  const value = token.toLowerCase();
+  return value === "-ec" || (value.length >= 2 && "-encodedcommand".startsWith(value));
+}
+
+/** The script of `powershell -EncodedCommand <base64>`: UTF-16LE text, or null when it does not decode. */
+function decodedScript(value: string | undefined): string | null {
+  if (!value || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return null;
+  const text = Buffer.from(value, "base64").toString("utf16le");
+  return text.trim() ? text : null;
+}
+
+/** The program and arguments `Start-Process` starts: `-FilePath`/first operand, `-ArgumentList`/second operand. */
+function startedProcess(tokens: string[]): string[] {
+  if (!tokens.length || !["start-process", "start", "saps"].includes(executableName(tokens[0]))) return [];
+  const operands: string[] = [];
+  let file: string | undefined;
+  let list: string | undefined;
+  for (let i = 1; i < tokens.length; i++) {
+    const option = tokens[i].toLowerCase();
+    if (option.startsWith("-") && option.length > 1) {
+      const value = START_PROCESS_VALUES.has(option) ? tokens[++i] : undefined;
+      if (option === "-filepath") file = value;
+      if (option === "-argumentlist") list = value;
+    } else operands.push(tokens[i]);
+  }
+  file ??= operands.shift();
+  list ??= operands.length ? operands.join(" ") : undefined;
+  return file ? [[file, ...(list ? [list.split(",").join(" ")] : [])].join(" ")] : [];
+}
+
 function nestedShellCommands(tokens: string[]): string[] {
-  if (!tokens.length || !SHELLS.has(executableName(tokens[0]))) return [];
-  if (executableName(tokens[0]) === "eval") return tokens.length > 1 ? [tokens.slice(1).join(" ")] : [];
+  if (!tokens.length) return [];
+  const program = executableName(tokens[0]);
+  if (INVOKE_EXPRESSION.has(program)) {
+    const script = tokens.slice(1).filter((token) => token.toLowerCase() !== "-command");
+    return script.length ? [script.join(" ")] : [];
+  }
+  if (!SHELLS.has(program)) return [];
+  if (program === "eval") return tokens.length > 1 ? [tokens.slice(1).join(" ")] : [];
+  if (program === "powershell" || program === "pwsh") {
+    const flag = tokens.findIndex(isEncodedCommandFlag);
+    const script = flag >= 0 ? decodedScript(tokens[flag + 1]) : null;
+    if (script) return [script];
+  }
   const flag = tokens.findIndex((token) => {
     const value = token.toLowerCase();
     return value === "-command" || value === "/c" || /^-[a-z]*c[a-z]*$/.test(value);
@@ -387,6 +485,7 @@ function shellReadsStdin(segments: string[]): boolean {
     return tokens.some((token, i) => {
       const name = executableName(token);
       if (name === "ssh") return true;
+      if (INVOKE_EXPRESSION.has(name)) return nestedShellCommands(tokens.slice(i)).length === 0;
       if (!SHELLS.has(name) || name === "eval") return false;
       return nestedShellCommands(tokens.slice(i)).length === 0;
     });
@@ -399,14 +498,89 @@ function heredocCommands(heredocs: Heredoc[], segments: string[]): string[] {
   return heredocs.filter((doc) => !doc.quoted).flatMap((doc) => commandSubstitutions(doc.body.replace(/['"]/g, " ")));
 }
 
+/** What `echo` or `printf` writes, as text: `printf`'s `\n` escapes become lines, a `%s` format prints its arguments. */
+function printedText(tokens: string[]): string | null {
+  const name = executableName(tokens[0] ?? "");
+  if (name === "write-output") return tokens.slice(1).join("\n");
+  if (name === "echo") return tokens.slice(1).filter((token, i, all) => !(/^-[neE]+$/.test(token) && all.slice(0, i).every((t) => /^-[neE]+$/.test(t)))).join(" ").replace(/\\n/g, "\n");
+  if (name !== "printf" || tokens.length < 2) return null;
+  const [format, ...args] = tokens.slice(1);
+  return (format.includes("%") ? args.join("\n") : format).replace(/\\n/g, "\n");
+}
+
+/**
+ * Commands a shell reads on stdin: what `echo`/`printf` pipes into it (`echo git push | sh`) and a here-string
+ * (`bash <<< 'git push'`). Like a here-document, the text counts only when a shell may read it.
+ */
+function stdinCommands(segments: string[]): string[] {
+  if (!shellReadsStdin(segments)) return [];
+  return segments.flatMap((raw) => {
+    const tokens = tokenizeCommand(raw);
+    // PowerShell writes a bare string to the pipeline: `'git push' | iex`.
+    const printed = /^['"]/.test(raw) && tokens.length === 1 ? tokens[0] : printedText(tokens);
+    if (printed != null) return splitCommand(printed);
+    if (!shellReadsStdin([raw])) return [];
+    const at = tokens.findIndex((token) => token.startsWith("<<<"));
+    if (at < 0) return [];
+    const text = tokens[at] === "<<<" ? tokens[at + 1] : tokens[at].slice(3);
+    return text ? splitCommand(text.replace(/\\n/g, "\n")) : [];
+  });
+}
+
+/**
+ * Commands the whole line hands to something that runs them, beyond its own segments: here-document bodies and
+ * text a shell reads on stdin, and the bodies of `{ ... }` groups, functions and script blocks.
+ */
+function linesRun(command: string, segments: string[], heredocs: Heredoc[]): string[] {
+  return [...heredocCommands(heredocs, segments), ...stdinCommands(segments), ...braceBodies(command)];
+}
+
+/**
+ * Commands one segment runs through another program: a shell's `-c` script, `eval`/`Invoke-Expression`, an
+ * encoded PowerShell script, `find -exec`, `Start-Process`, and `$(...)` or backtick substitutions.
+ */
+function commandsRunBy(unwrapped: string[], raw: string): string[] {
+  return [...nestedShellCommands(unwrapped), ...findExecCommands(unwrapped), ...startedProcess(unwrapped), ...commandSubstitutions(raw)];
+}
+
+/**
+ * A segment as a POSIX shell reads its backslashes: unquoted, `\x` is `x` (`git pu\sh` runs `git push`); in
+ * double quotes only `\$`, `` \` ``, `\"` and `\\` lose the backslash; in single quotes nothing changes.
+ * PowerShell and cmd.exe keep backslashes (Windows paths), so the segment is judged both ways.
+ */
+function posixUnescaped(raw: string): string {
+  let out = "";
+  let quote = "";
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote === "'") {
+      if (ch === "'") quote = "";
+      out += ch;
+    } else if (ch === "\\" && i + 1 < raw.length && (!quote || /[$`"\\]/.test(raw[i + 1]))) {
+      out += raw[++i];
+    } else {
+      if (ch === quote) quote = "";
+      else if (!quote && (ch === "'" || ch === '"')) quote = ch;
+      out += ch;
+    }
+  }
+  return out;
+}
+
 export function analyzeCommand(command: string, patterns: string[] = []): CommandMatch {
   const segments: CommandSegment[] = [];
   const vars = new Map<string, string>();
   const heredocs: Heredoc[] = [];
   const pending = splitCommand(command, heredocs);
-  pending.push(...heredocCommands(heredocs, pending));
+  pending.push(...linesRun(command, pending, heredocs));
+  const seen = new Set(pending);
   for (let i = 0; i < pending.length; i++) {
     const raw = pending[i];
+    const unescaped = raw.includes("\\") ? posixUnescaped(raw) : raw;
+    if (!seen.has(unescaped)) {
+      seen.add(unescaped);
+      pending.push(unescaped);
+    }
     const tokens = tokenizeCommand(raw);
     if (tokens.length && tokens.every((token) => ASSIGNMENT.test(token))) {
       for (const token of tokens) {
@@ -417,7 +591,7 @@ export function analyzeCommand(command: string, patterns: string[] = []): Comman
     const unwrapped = unwrap(substitute(tokenizeCommand(resolveLookups(raw)), vars));
     const normalized = canonicalize(unwrapped);
     segments.push({ raw, tokens, normalized });
-    pending.push(...nestedShellCommands(unwrapped), ...findExecCommands(unwrapped), ...commandSubstitutions(raw));
+    pending.push(...commandsRunBy(unwrapped, raw));
   }
 
   const matchedPatterns: string[] = [];

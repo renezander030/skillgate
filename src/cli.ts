@@ -12,6 +12,7 @@ import { runSync } from "./link.js";
 import { runScaffold, templateHelp } from "./scaffold.js";
 import { doctor, installIntegration, INTEGRATION_TARGETS, STOP_TARGETS, type IntegrationTarget } from "./integrations.js";
 import { analyzeCommand } from "./command.js";
+import { GATE_FORMATS, hookAction, hostReply, parsePayload, type GateFormat, type HookPayload } from "./payload.js";
 import { reviewSnapshot } from "./review.js";
 import { EVALUATOR_VERSION, cacheDisabledReason, receiptPathIsInput, readCachedResult, runSnapshot, verifyReceipt, writeCachedResult, writeReceipt } from "./receipt.js";
 import { baseRefProblem, resolveBaseRef, mergeBase, readFileAtRef, repoRelativePath, repoRoot, isClean } from "./git.js";
@@ -99,7 +100,8 @@ Usage:
   skillgate init [--preset <name>]   write an example .skillgate/done.yaml (presets: no-secrets, regression)
   skillgate review-snapshot          print the snapshot to bind an optional review report to
   skillgate install <target|all>     install agent hooks (claude-code, codex, copilot-cli, gemini-cli,
-                                     cursor, devin, opencode), github-actions, or pre-commit enforcement
+                                     qwen-code, cursor, devin, antigravity, droid, opencode),
+                                     github-actions, or pre-commit
   skillgate doctor <target|all>      verify policy discovery and one or more integrations
   skillgate explain --command <cmd>  show structural finish-line matching without running gates
   skillgate explain --commands <f>   replay a command corpus (lines or a decision log; - = stdin)
@@ -327,33 +329,14 @@ function resolveSpecAndBase(specPath: string | null): Resolved {
   throw new Error(`--pin: no committed spec at ${gateBase!.slice(0, 12)} (looked for ${rels.join(", ")}) — commit your .skillgate/done.yaml to the base branch first (fail-closed)`);
 }
 
-/** Shell tool names across agents; their calls are judged as commands by `finishLine`. */
-const SHELL_TOOLS = new Set(["Bash", "bash", "run_shell_command", "shell", "local_shell", "exec_command", "exec"]);
-
-/** Read a hook payload from stdin: parsed JSON when it is JSON, else the raw text. */
-function readStdinPayload(): { raw: string; data?: any } {
+/** Read a hook payload from stdin (none from a terminal or an unreadable stdin). */
+function readStdinPayload(): HookPayload {
   if (process.stdin.isTTY) return { raw: "" };
-  let raw = "";
   try {
-    raw = fs.readFileSync(0, "utf8").trim();
+    return parsePayload(fs.readFileSync(0, "utf8"));
   } catch {
     return { raw: "" };
   }
-  if (raw.startsWith("{")) {
-    try {
-      return { raw, data: JSON.parse(raw) };
-    } catch {
-      /* not JSON after all — treat as a raw command */
-    }
-  }
-  return { raw };
-}
-
-/** The command an agent is about to run, from any supported hook payload or raw stdin. */
-function commandFromPayload(payload: { raw: string; data?: any }): string {
-  const o = payload.data;
-  if (!o) return payload.raw;
-  return String(o?.tool_input?.command ?? o?.command ?? o?.params?.command ?? o?.tool_input?.cmd ?? payload.raw);
 }
 
 /** The first argument after the command, unless it is a flag. */
@@ -1071,18 +1054,13 @@ if (cmd === "gate") {
   // gemini formats answer in JSON on stdout instead). Fails closed on error unless
   // --allow-on-error. `--event stop` judges the agent ending its turn instead.
   const format = json ? "json" : (option("--format") ?? "text");
-  if (!["text", "json", "cursor", "gemini", "claude-stop"].includes(format)) die(2, `gate --format must be text, json, cursor, gemini, or claude-stop`);
+  if (!(GATE_FORMATS as readonly string[]).includes(format)) die(2, `gate --format must be text, json, cursor, gemini, or claude-stop`);
   const event = option("--event") ?? "command";
   if (!["command", "stop"].includes(event)) die(2, `gate --event must be command or stop`);
   if (format === "claude-stop" && event !== "stop") die(2, "--format claude-stop requires --event stop");
   const allowOnError = args.includes("--allow-on-error");
-  const payload = readStdinPayload();
-  // A non-shell tool call (an MCP tool, say) is judged by `gatedTools`, not `finishLine`.
-  const payloadTool = typeof payload.data?.tool_name === "string" ? payload.data.tool_name : undefined;
-  const tool = event === "stop" || option("--command") != null
-    ? undefined
-    : option("--tool") ?? (payloadTool && !SHELL_TOOLS.has(payloadTool) ? payloadTool : undefined);
-  const command = event === "stop" ? "" : tool ?? ((option("--command") ?? commandFromPayload(payload)) ?? "").trim();
+  const { tool, command } = hookAction(readStdinPayload(),
+    { stop: event === "stop", command: () => option("--command"), tool: () => option("--tool") });
   const specPath = findSpecPath(cwd);
   let logWorkspace = workspaceRoot(specPath, cwd);
   const started = Date.now();
@@ -1102,19 +1080,12 @@ if (cmd === "gate") {
     const guidance = event === "stop"
       ? `skillgate: the work is not done — ${reason}.\n${details}\nFix these before you finish. Do not weaken or bypass the gates.`
       : `skillgate blocked ${tool ? `tool ${tool}` : `"${command}"`}: ${reason}.\n${details}\nComplete the unmet gates, then retry.`;
-    if (format === "claude-stop") {
-      console.log(JSON.stringify(decision === "allow" ? {} : { decision: "block", reason: guidance }));
+    const reply = hostReply(format as GateFormat, decision, reason, guidance);
+    if (reply != null) {
+      console.log(reply);
       process.exit(0);
     } else if (format === "json") {
       console.log(JSON.stringify({ decision, reason, command, event, ...extra }, null, 2));
-    } else if (format === "cursor") {
-      console.log(JSON.stringify(decision === "allow"
-        ? { permission: "allow" }
-        : { permission: "deny", user_message: `skillgate: ${reason}`, agent_message: guidance }));
-      process.exit(0);
-    } else if (format === "gemini") {
-      console.log(JSON.stringify(decision === "allow" ? { decision: "allow" } : { decision: "deny", reason: guidance }));
-      process.exit(0);
     } else if (decision === "block") {
       console.error(c(C.red, event === "stop" ? "✗ not done: " : "✗ blocked: ") + reason);
       console.error(failed.length ? guidance.split("\n").slice(1).join("\n") : guidance);
