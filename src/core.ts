@@ -171,6 +171,14 @@ const LINES = new vm.Script(`(() => {
 })()`);
 const TEST = new vm.Script("re.test(text)");
 
+/**
+ * A gate's pattern as the Scanner matches it: g and y are dropped, so `lastIndex` cannot advance between
+ * `.test` calls and one regex serves every line and every file.
+ */
+function scanPattern(pattern: string, flags: string | undefined): RegExp {
+  return new RegExp(pattern, (flags ?? "").replace(/[gy]/g, ""));
+}
+
 /** A pattern gate hit a read limit; the gate fails with this message. */
 class ScanLimit extends Error {}
 
@@ -406,7 +414,7 @@ function checkGate(gate: Gate, cwd: string, opts: RunOptions): GateResult {
           : { ...base, ok: false, reason: `${gate.file} missing /${gate.pattern}/`, location: { file: gate.file } };
       }
       case "absent": {
-        const re = new RegExp(gate.pattern, (gate.flags ?? "").replace(/[gy]/g, ""));
+        const re = scanPattern(gate.pattern, gate.flags);
         const files = scanFiles(cwd, gate.glob, gate.ignore);
         if (files.length === 0 && emptyGlobFails(gate, opts)) return noOp(base, gate.glob);
         const scan = new Scanner(gate.maxBytes, opts.remainingMs);
@@ -506,8 +514,7 @@ function checkGate(gate: Gate, cwd: string, opts: RunOptions): GateResult {
       }
       case "no-new":
       case "no-fewer": {
-        // Drop g/y so lastIndex can't advance between .test calls; one regex then serves every line.
-        const re = new RegExp(gate.pattern, (gate.flags ?? "").replace(/[gy]/g, ""));
+        const re = scanPattern(gate.pattern, gate.flags);
         const ignore = gate.ignore ?? [];
         const workFiles = scanFiles(cwd, gate.glob, ignore);
         const baseFiles = listFilesAtRef(cwd, diffBase, true).filter((p) => inScan(p, gate.glob, ignore));
@@ -712,7 +719,7 @@ function checkGate(gate: Gate, cwd: string, opts: RunOptions): GateResult {
           : { ...base, ok: true, reason: `${commits.length} commit(s) since ${short} ${gate.trust === "verified" ? "verified" : "signed"}` };
       }
       case "commit-messages": {
-        const re = new RegExp(gate.pattern, (gate.flags ?? "").replace(/[gy]/g, ""));
+        const re = scanPattern(gate.pattern, gate.flags);
         const commits = commitSubjects(cwd, diffBase);
         const short = baseLabel(diffBase);
         if (commits.length === 0) return { ...base, ok: true, reason: `no commits since ${short}` };

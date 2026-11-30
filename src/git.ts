@@ -14,7 +14,7 @@ import { globSync } from "tinyglobby";
 const GIT_OPTS = { stdio: "pipe" as const, encoding: "utf8" as const, maxBuffer: 64 * 1024 * 1024 };
 
 /** Output of a read-only git command, or null when it fails (not a repo, unknown ref, git missing). */
-function gitOutput(cwd: string, args: string[]): string | null {
+export function gitOutput(cwd: string, args: string[]): string | null {
   try {
     return execFileSync("git", args, { cwd, ...GIT_OPTS });
   } catch {

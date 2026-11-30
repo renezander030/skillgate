@@ -221,7 +221,7 @@ test("installed hook matchers cover gatedTools, and doctor notices when they do 
   assert.equal(installIntegration("claude-code", dir).changed, true);
   assert.equal(installIntegration("gemini-cli", dir).changed, true);
   const claude = JSON.parse(fs.readFileSync(path.join(dir, ".claude", "settings.json"), "utf8"));
-  assert.equal(claude.hooks.PreToolUse[0].matcher, "Bash|mcp__course__publish_.*");
+  assert.equal(claude.hooks.PreToolUse[0].matcher, "Bash|PowerShell|mcp__course__publish_.*");
   const gemini = JSON.parse(fs.readFileSync(path.join(dir, ".gemini", "settings.json"), "utf8"));
   assert.equal(gemini.hooks.BeforeTool[0].matcher, "run_shell_command|mcp__course__publish_.*");
   assert.ok(doctor(dir, ["claude-code", "gemini-cli"]).every((c) => c.ok));
