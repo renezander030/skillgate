@@ -149,6 +149,49 @@ never changes the verdict; set `summary: false` to skip it. Set `trivy` when the
 `PATH`, or `ignoreUnfixed: true` when the vulnerability policy should ignore
 unfixed CVEs.
 
+Set `changed: true` to scan for secrets only in the files changed versus the base
+ref (committed, staged, unstaged and untracked, filtered by `when.changed`). The
+files are copied at their repository paths into a temporary directory and scanned
+there. Without a base the gate fails closed; with no changed files it passes. A
+finding names the file, line and Trivy rule and never the matched text. The
+vulnerability scan and SBOM, when enabled, still cover the whole `target`.
+
+```yaml
+- id: no-secrets-in-diff
+  type: trivy
+  scanners: ["secret"]
+  changed: true
+  sbom: false
+```
+
+### `osv-scanner`
+
+Run [OSV-Scanner](https://github.com/google/osv-scanner) (v2) over every lockfile
+and manifest under `target` and block on any dependency with a known vulnerability.
+
+```yaml
+- id: no-vulnerable-deps
+  type: osv-scanner
+  target: "."          # optional, default "."
+  osvScanner: osv-scanner # optional binary path
+  allowEmpty: false     # optional: pass when no lockfile or manifest is found
+  timeout: 120000       # optional, default 30000
+```
+
+The gate runs `osv-scanner scan source --recursive --format json <target>` and maps
+its exit code:
+
+| Exit | Verdict |
+|------|---------|
+| 0 | pass: no known-vulnerable dependencies |
+| 1 | block, naming up to three `package@version (n advisories)` |
+| 128 (no lockfile or manifest) | block as a no-op, or pass with `allowEmpty: true` |
+| anything else, missing binary, timeout | block with the scanner's last error line |
+
+OSV-Scanner queries the osv.dev API, so a run needs the network and its verdict can
+change as advisories are published against unchanged files. Policies containing
+this gate always re-evaluate, including with `--cache`.
+
 ### `evidence`
 
 The escape hatch for steps that are not machine-observable ("research X first"): the

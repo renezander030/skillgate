@@ -105,7 +105,7 @@ test("fhe-metrics fails clearly when its optional Go runtime is unavailable", ()
   const dir = tmpProject({});
   const r = sg(["fhe-metrics", "help"], dir, { PATH: "" });
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /Go 1\.25\+ is required/);
+  assert.match(r.stderr, /Go 1\.26\+ is required/);
 });
 
 test("help: bare invocation and --help both exit 0 with usage", () => {

@@ -63,7 +63,7 @@ skillgate fhe-metrics decrypt --context 2026-Q3 --expected 3 \
 
 **Use it when:** several private repos need one shared quality number and the collector must not learn any repo's result. **Skip it when:** one repo needs to prove it passed (use the proof below), fewer than three repos contribute, or the same person will hold the secret key and individual encrypted files.
 
-This optional preview needs Go 1.25+ on first use and downloads its pinned cryptography dependency. It performs one bounded encrypted addition—not arbitrary programs over encrypted data—and has not received an independent security audit. Read the practical setup, separation of roles, and failure modes in [encrypted fleet metrics](docs/fhe-metrics.md).
+This optional preview needs Go 1.26+ on first use and downloads its pinned cryptography dependency. It performs one bounded encrypted addition—not arbitrary programs over encrypted data—and has not received an independent security audit. Read the practical setup, separation of roles, and failure modes in [encrypted fleet metrics](docs/fhe-metrics.md).
 
 ## Prove a private repo passed — without revealing the repo
 
@@ -237,7 +237,9 @@ Upgrade an existing Stop hook with `skillgate install claude-code --stop`.
 Use `skillgate init --preset no-secrets` for credential and private infrastructure
 checks. `skillgate init --preset regression` writes the gates that catch an agent
 gaming a green check: no test case or test file removed, no new skipped or focused
-test, and CI workflows and agent instruction files unchanged versus the base ref. An optional `review` gate accepts a snapshot-bound OCR or host-agent
+test, and CI workflows and agent instruction files unchanged versus the base ref.
+`skillgate init --preset before-publish` blocks push and publish on a dependency
+with a known vulnerability (OSV-Scanner) or a secret in the changed files (Trivy). An optional `review` gate accepts a snapshot-bound OCR or host-agent
 report. See [secrets and optional review](docs/external-gates.md) for setup, limits,
 and reviewer trust. Both integrations are optional.
 
@@ -334,7 +336,8 @@ A `file-contains` gate (e.g. require a touched changelog) and the other types ar
 | `file-contains` | `file` matches `pattern` (optional `flags`, e.g. `i`) |
 | `absent` | `pattern` appears in **no** file matched by `glob` (reports `file:line`) |
 | `command` | `run` exits 0 — only as deterministic as the command |
-| `trivy` | Trivy finds no leaked secrets, no blocking CVEs, and can generate a CycloneDX SBOM |
+| `trivy` | Trivy finds no leaked secrets, no blocking CVEs, and can generate a CycloneDX SBOM (`changed: true`: secrets only in the files changed versus the base ref) |
+| `osv-scanner` | OSV-Scanner finds no dependency with a known vulnerability in any lockfile or manifest under `target` |
 | `evidence` | a named `file` exists and is non-empty (`newerThan: "src/**"`: and was written after the last change to those files) |
 | `not-empty` | a directory at `path` contains at least `min` entries (default 1) |
 | `instruction-sync` | every AI agent instruction file (CLAUDE.md, AGENTS.md, Cursor, Copilot…) still agrees with the canonical one (optional `threshold`, default 0.95; `require` lists tools that must have their own file) |

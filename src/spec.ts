@@ -130,7 +130,27 @@ export interface TrivyGate extends BaseGate {
   sbom?: boolean;
   /** Pass --ignore-unfixed to the vulnerability scan. Default false. */
   ignoreUnfixed?: boolean;
+  /**
+   * Scan for secrets only in the files changed versus the base ref (committed,
+   * staged, unstaged and untracked), not the whole target. Needs a base and fails
+   * closed without one. The vulnerability scan and SBOM still cover the target.
+   * Default false.
+   */
+  changed?: boolean;
   /** Timeout in milliseconds per Trivy invocation. Default 30000 (30s). */
+  timeout?: number;
+}
+
+/** OSV-Scanner must find no dependency with a known vulnerability. */
+export interface OsvScannerGate extends BaseGate {
+  type: "osv-scanner";
+  /** Directory to scan recursively for lockfiles and manifests. Default ".". */
+  target?: string;
+  /** OSV-Scanner binary to execute. Default "osv-scanner". */
+  osvScanner?: string;
+  /** Pass when the target holds no lockfile or manifest OSV-Scanner reads. Default false (fail closed). */
+  allowEmpty?: boolean;
+  /** Timeout in milliseconds. Default 30000 (30s). */
   timeout?: number;
 }
 
@@ -300,6 +320,7 @@ export type Gate =
   | AbsentGate
   | CommandGate
   | TrivyGate
+  | OsvScannerGate
   | TrufflehogGate
   | ReviewGate
   | EvidenceGate
@@ -509,7 +530,7 @@ function validateGate(value: unknown, index: number): void {
       timeout();
       break;
     case "trivy": {
-      allow("target", "trivy", "scanners", "severity", "sbom", "summary", "ignoreUnfixed", "timeout");
+      allow("target", "trivy", "scanners", "severity", "sbom", "summary", "ignoreUnfixed", "changed", "timeout");
       optionalNonEmptyString(gate.target, `${where}.target`);
       optionalNonEmptyString(gate.trivy, `${where}.trivy`);
       if (gate.scanners != null) {
@@ -522,12 +543,22 @@ function validateGate(value: unknown, index: number): void {
           throw new Error(`${where}.severity contains an unsupported severity`);
         }
       }
-      for (const field of ["sbom", "summary", "ignoreUnfixed"]) {
+      for (const field of ["sbom", "summary", "ignoreUnfixed", "changed"]) {
         if (gate[field] != null && typeof gate[field] !== "boolean") throw new Error(`${where}.${field} must be a boolean`);
+      }
+      if (gate.changed === true && Array.isArray(gate.scanners) && !gate.scanners.includes("secret")) {
+        throw new Error(`${where}.changed limits the secret scan; add "secret" to scanners`);
       }
       timeout();
       break;
     }
+    case "osv-scanner":
+      allow("target", "osvScanner", "allowEmpty", "timeout");
+      optionalNonEmptyString(gate.target, `${where}.target`);
+      optionalNonEmptyString(gate.osvScanner, `${where}.osvScanner`);
+      allowEmpty();
+      timeout();
+      break;
     case "trufflehog":
       allow("trufflehog", "namesFile", "timeout", "maxBytes");
       optionalNonEmptyString(gate.trufflehog, `${where}.trufflehog`);
