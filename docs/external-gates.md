@@ -51,6 +51,42 @@ public AWS/URI canaries triggered exit 183 in history and when staged before
 commit. Published evidence contains no credential values. Measure your repository:
 ten seconds is a budget, not a universal performance guarantee.
 
+## Before-publish preset: OSV-Scanner and Trivy
+
+Install [OSV-Scanner](https://github.com/google/osv-scanner) and
+[Trivy](https://github.com/aquasecurity/trivy), then initialize:
+
+```sh
+skillgate init --preset before-publish
+skillgate check
+```
+
+The preset blocks `git push` and `npm publish` with two gates:
+
+```yaml
+- id: no-vulnerable-deps   # OSV-Scanner exit 1: a dependency has a known vulnerability
+  type: osv-scanner
+  timeout: 120000
+- id: no-secrets-in-diff   # Trivy exit 1: a secret in a file changed versus the base ref
+  type: trivy
+  scanners: ["secret"]
+  changed: true
+  sbom: false
+  timeout: 120000
+```
+
+Each gate is a thin wrapper that maps the scanner's exit code to a verdict; see
+[`osv-scanner`](spec-reference.md#osv-scanner) and
+[`trivy`](spec-reference.md#trivy) for every code. Neither scanner is downloaded
+by Skillgate: a missing binary blocks. The secret gate compares against the base
+ref (`origin/HEAD`, or `SKILLGATE_BASE`) and fails closed without one.
+
+With osv-scanner 2.7.1 and Trivy 0.77.0 on a small npm project, adding a GitHub
+token to a new file and pinning lodash 4.17.15 blocked both gates (exit 1, 1.1
+seconds; the token was redacted). Removing the token and returning the lockfile to
+a clean pin passed both (exit 0, 0.6 seconds). OSV-Scanner reads advisories live
+from osv.dev, so a pin that passes today can block tomorrow.
+
 ## Optional OCR Review Adapter
 
 A review gate consumes a trusted reviewer's report. It does not run a model or

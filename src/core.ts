@@ -28,6 +28,7 @@ import { checkManifest, SUPPORTED_MANIFESTS } from "./deps.js";
 import { isStructuredCommandMatch } from "./command.js";
 import { runShellCommand } from "./process.js";
 import { checkSecrets } from "./secrets.js";
+import { checkOsvScanner, checkSecretsInFiles } from "./scanners.js";
 import { checkReview } from "./review.js";
 
 export interface GateResult {
@@ -336,7 +337,30 @@ function trivySummary(bin: string, target: string, blocking: string[], ignoreUnf
   return below.length ? `not blocking: ${below.join(", ")}` : "no findings below the threshold";
 }
 
-function checkTrivyGate(gate: TrivyGate, cwd: string, remainingMs?: number): GateResult {
+/**
+ * Existing regular files changed versus the base, inside `target` and matching the
+ * gate's `when.changed` globs. Null when git cannot list them.
+ */
+function changedFilesIn(gate: TrivyGate, cwd: string, baseRef: string, target: string): string[] | null {
+  const all = changedFiles(cwd, baseRef);
+  if (all == null) return null;
+  const root = path.resolve(cwd, target);
+  const globs = gate.when?.changed;
+  return all
+    .filter((file) => !globs || globs.some((glob) => matchesGlob(file, glob)))
+    .filter((file) => {
+      const full = path.resolve(cwd, file);
+      if (full !== root && !full.startsWith(root + path.sep)) return false;
+      try {
+        return fs.lstatSync(full).isFile();
+      } catch {
+        return false;
+      }
+    })
+    .sort();
+}
+
+function checkTrivyGate(gate: TrivyGate, cwd: string, remainingMs?: number, baseRef?: string): GateResult {
   const base = { id: gate.id, type: gate.type };
   const trivy = gate.trivy ?? "trivy";
   const started = Date.now();
@@ -346,7 +370,14 @@ function checkTrivyGate(gate: TrivyGate, cwd: string, remainingMs?: number): Gat
   const scanners = gate.scanners ?? DEFAULT_TRIVY_SCANNERS;
   const ran: string[] = [];
 
-  if (scanners.includes("secret")) {
+  if (scanners.includes("secret") && gate.changed) {
+    if (!baseRef) return { ...base, ok: false, reason: NO_BASE_REASON };
+    const files = changedFilesIn(gate, cwd, baseRef, target);
+    if (files == null) return { ...base, ok: false, reason: "cannot list the files changed against the base" };
+    const verdict = checkSecretsInFiles(trivy, files, cwd, nextTimeout());
+    if (!verdict.ok) return { ...base, ok: false, reason: verdict.reason };
+    ran.push(verdict.reason);
+  } else if (scanners.includes("secret")) {
     const args = ["fs", "--scanners", "secret", "--exit-code", "1", "--no-progress", target];
     ran.push("secret");
     const res = runTrivyCommand(trivy, args, cwd, nextTimeout());
@@ -443,7 +474,11 @@ function checkGate(gate: Gate, cwd: string, opts: RunOptions): GateResult {
         return { ...base, ok: false, reason: `\`${gate.run}\` failed${tail ? `: ${tail}` : ` with exit ${result.status ?? 1}`}` };
       }
       case "trivy":
-        return checkTrivyGate(gate, cwd, opts.remainingMs);
+        return checkTrivyGate(gate, cwd, opts.remainingMs, opts.baseRef);
+      case "osv-scanner": {
+        const timeout = Math.max(1, Math.min(gate.timeout ?? DEFAULT_COMMAND_TIMEOUT_MS, opts.remainingMs ?? Number.POSITIVE_INFINITY));
+        return { ...base, ...checkOsvScanner(gate, cwd, timeout) };
+      }
       case "trufflehog":
         return { ...base, ...checkSecrets(gate, cwd, opts.remainingMs) };
       case "review":

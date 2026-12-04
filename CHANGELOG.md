@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.18.0 - 2026-12-02
+
+### Added
+- `contrib/design-audit/`: a recipe that blocks commit and publish while Impeccable's
+  deterministic design detector finds anti-patterns in the changed UI files, with a
+  before/after demo.
+- `skillgate init --preset before-publish` blocks push and publish on a known-vulnerable
+  dependency (new `osv-scanner` gate) or a secret in the diff (new `changed: true` on the
+  `trivy` gate). Both wrap the scanner and map its exit code to a verdict.
+
+### Security
+- `contrib/fhe-metrics`: `golang.org/x/crypto` v0.59.0 and `golang.org/x/sys` v0.50.0 replace
+  versions with known advisories; the module's Go floor moves to 1.26.
+
 ## 0.17.0 - 2026-11-29
 
 ### Added

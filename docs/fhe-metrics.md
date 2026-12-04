@@ -83,4 +83,4 @@ The helper uses Lattigo v6.2.0 BGV with a fixed 128-bit-class parameter set (`Lo
 
 That narrow circuit is deliberate: the useful operation here is summation. The parameters and protocol are experimental defaults, not a production cryptographic design, and the implementation has not received an independent audit. Production deployment should add authenticated submissions, threshold decryption, campaign governance, and review by a cryptographer.
 
-The npm CLI builds the bundled Go helper into a temporary local directory and runs it; Go 1.25+ and first-run access to download the pinned module are required. Normal Skillgate gates and private PASS proofs remain pure Node.js commands.
+The npm CLI builds the bundled Go helper into a temporary local directory and runs it; Go 1.26+ and first-run access to download the pinned module are required. Normal Skillgate gates and private PASS proofs remain pure Node.js commands.

@@ -194,7 +194,27 @@
               "type": "boolean",
               "description": "Pass --ignore-unfixed to the vulnerability scan. Default false."
             },
+            "changed": {
+              "type": "boolean",
+              "description": "Scan for secrets only in the files changed versus the base ref. Needs a base; fails closed without one. Default false."
+            },
             "timeout": { "type": "integer", "minimum": 1, "description": "Timeout in milliseconds per Trivy invocation. Default 30000." }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "type"],
+          "properties": {
+            "id": { "type": "string" },
+            "description": { "type": "string" },
+            "when": { "$ref": "#/definitions/when" },
+            "level": { "enum": ["block", "warn"], "description": "warn reports a failure without failing the run or blocking. Default block." },
+            "type": { "const": "osv-scanner" },
+            "target": { "type": "string", "minLength": 1, "description": "Directory OSV-Scanner scans recursively for lockfiles and manifests. Default \".\"." },
+            "osvScanner": { "type": "string", "minLength": 1, "description": "OSV-Scanner binary to execute. Default \"osv-scanner\"." },
+            "allowEmpty": { "type": "boolean", "description": "Pass when the target holds no lockfile or manifest. Default false (fail closed)." },
+            "timeout": { "type": "integer", "minimum": 1, "description": "Timeout in milliseconds. Default 30000." }
           }
         },
         {

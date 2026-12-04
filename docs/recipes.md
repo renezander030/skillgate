@@ -63,6 +63,14 @@ Copy the example to `.skillgate/done.yaml`, replace the command gates with the
 repo's real test/build/generation commands, and keep public-facing or
 irreversible changes behind an evidence file that a human reviewer fills in.
 
+## Design audit before ship
+
+Block a commit or publish while changed UI files still carry AI-generated design tells.
+The gate runs [Impeccable](https://github.com/pbakaus/impeccable)'s deterministic
+detector, which exits `2` on findings and `1` when it cannot scan a target.
+
+- Kit: [`contrib/design-audit/`](../contrib/design-audit) — spec, demo pages and a demo script.
+
 ## Self-hosted git server (pre-receive)
 
 Enforce the gate server-side on a VPS, so a push is rejected at the remote if the work

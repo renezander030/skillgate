@@ -97,7 +97,7 @@ Usage:
   skillgate gate                     allow/block one command (any harness); exit 2 = block
   skillgate gate --event stop        block an agent from ending its turn while gates fail
   skillgate phase [<id>]             show phase status, or move to <id> if its gates pass
-  skillgate init [--preset <name>]   write an example .skillgate/done.yaml (presets: no-secrets, regression)
+  skillgate init [--preset <name>]   write an example .skillgate/done.yaml (presets: no-secrets, regression, before-publish)
   skillgate review-snapshot          print the snapshot to bind an optional review report to
   skillgate install <target|all>     install agent hooks (claude-code, codex, copilot-cli, gemini-cli,
                                      qwen-code, cursor, devin, antigravity, droid, opencode),
@@ -235,7 +235,7 @@ if (cmd === "fhe-metrics") {
     });
     if (build.error) {
       const detail = (build.error as NodeJS.ErrnoException).code === "ENOENT"
-        ? "Go 1.25+ is required for this optional encrypted-computation preview"
+        ? "Go 1.26+ is required for this optional encrypted-computation preview"
         : build.error.message;
       console.error(`skillgate: could not build fhe-metrics: ${detail}`);
       process.exitCode = 2;
@@ -586,6 +586,24 @@ gates:
   regression: {
     spec: REGRESSION_SPEC,
     note: "The diff gates compare against the base ref (origin/HEAD or SKILLGATE_BASE); without one they fail closed.",
+  },
+  "before-publish": {
+    spec: `name: before-publish
+finishLine: ["git push", "npm publish"]
+gates:
+  # OSV-Scanner: no lockfile or manifest may pin a package with a known vulnerability.
+  - id: no-vulnerable-deps
+    type: osv-scanner
+    timeout: 120000
+  # Trivy: no secret in the files changed against the base ref.
+  - id: no-secrets-in-diff
+    type: trivy
+    scanners: ["secret"]
+    changed: true
+    sbom: false
+    timeout: 120000
+`,
+    note: "Needs osv-scanner and trivy on PATH. no-secrets-in-diff compares against the base ref (origin/HEAD or SKILLGATE_BASE) and fails closed without one; osv-scanner queries osv.dev.",
   },
 };
 

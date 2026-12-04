@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/renezander030/skillgate/master/schema/done.schema.json
+# skillgate recipe: the design audit must pass before commit or publish.
+#
+# The gate runs Impeccable's deterministic detector (62 rules, no model, no API
+# key) on the UI files in this change and blocks on any finding. Impeccable's
+# audit and critique commands are chat skills; this gate uses `detect`, their
+# scriptable core. Exit codes: 0 clean, 2 findings, 1 a target could not be
+# scanned. Any nonzero exit blocks.
+# Docs: https://github.com/renezander030/skillgate/tree/master/contrib/design-audit
+
+name: design-audit-before-ship
+
+finishLine:
+  - "git commit"
+  - "git push"
+  - "npm publish"
+  - "vercel deploy"
+
+gates:
+  - id: design-audit
+    description: Impeccable design audit finds no anti-patterns in changed UI files
+    type: command
+    # With a base ref, scan only the UI files this change touches; without
+    # one, scan the whole source tree. Pin the version so the verdict only
+    # changes when you bump it.
+    run: 'if [ -n "$SKILLGATE_CHANGED_FILES" ]; then set --; while IFS= read -r file; do set -- "$@" "./$file"; done < "$SKILLGATE_CHANGED_FILES"; [ "$#" -eq 0 ] || npx -y impeccable@4.12.1 detect "$@"; else npx -y impeccable@4.12.1 detect src/; fi'
+    timeout: 120000
+    when:
+      changed: ["**/*.{html,css,jsx,tsx,vue,svelte}"]
