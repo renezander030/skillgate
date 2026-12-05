@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject malformed JSON hook inputs and missing or non-string shell commands with the host's blocking response.
+
 ## 0.18.0 - 2026-12-02
 
 ### Added

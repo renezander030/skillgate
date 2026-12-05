@@ -1077,8 +1077,9 @@ if (cmd === "gate") {
   if (!["command", "stop"].includes(event)) die(2, `gate --event must be command or stop`);
   if (format === "claude-stop" && event !== "stop") die(2, "--format claude-stop requires --event stop");
   const allowOnError = args.includes("--allow-on-error");
-  const { tool, command } = hookAction(readStdinPayload(),
-    { stop: event === "stop", command: () => option("--command"), tool: () => option("--tool") });
+  const payload = readStdinPayload();
+  let tool: string | undefined;
+  let command = "";
   const specPath = findSpecPath(cwd);
   let logWorkspace = workspaceRoot(specPath, cwd);
   const started = Date.now();
@@ -1116,6 +1117,8 @@ if (cmd === "gate") {
   if (!pin && !specPath) answer("allow", "no skillgate spec — nothing to enforce");
 
   try {
+    ({ tool, command } = hookAction(payload,
+      { stop: event === "stop", command: () => option("--command"), tool: () => option("--tool") }));
     const r = resolveSpecAndBase(specPath);
     logWorkspace = r.workspace;
     const timeoutMs = timeoutOption();
