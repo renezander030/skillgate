@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in Claude Code subagent completion gates with `install claude-code --subagent-stop`.
+
 - Recognize finish-line commands launched through npx, npm exec, bunx and package-manager dlx commands.
 
 - Reject malformed JSON hook inputs and missing or non-string shell commands with the host's blocking response.

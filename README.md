@@ -623,3 +623,10 @@ Same conviction in every one of these — *the model suggests, a deterministic b
 ## License
 
 MIT © Rene Zander
+
+### Gate subagent completion
+
+`skillgate install claude-code --subagent-stop` also installs a `SubagentStop` hook.
+It checks the workspace policy with the Stop JSON decision protocol. Combine it
+with `--stop` to cover both the main agent and subagents. Installation preserves
+other hooks, and `skillgate doctor claude-code` checks the registered commands.

@@ -15,6 +15,8 @@ export const STOP_TARGETS: readonly IntegrationTarget[] = ["claude-code", "codex
 export interface InstallOptions {
   /** claude-code, codex, copilot-cli: also gate the agent's Stop event, so it cannot end a turn with unmet gates. */
   stop?: boolean;
+  /** Claude Code: also judge subagent completion using the Stop decision protocol. */
+  subagentStop?: boolean;
   /** Write through a symlinked configuration file to the regular file it names (dotfiles setups). */
   followSymlinks?: boolean;
 }
@@ -156,7 +158,9 @@ function installGateHooks(target: IntegrationTarget, file: string, cwd: string, 
   const shells = target === "claude-code" ? CLAUDE_SHELLS : "Bash";
   const outcomes = [upsertHook(data.hooks, "PreToolUse", entry(gateCommand(), toolMatcher(shells, cwd), windowsGateCommand()), file)];
   if (opts.stop) outcomes.push(upsertHook(data.hooks, "Stop", entry(gateCommand(STOP_GATE), undefined, windowsGateCommand(STOP_GATE)), file));
-  return hookResult(target, file, outcomes, opts.stop ? "PreToolUse and Stop hooks" : "PreToolUse hook", data, opts);
+  if (opts.subagentStop && target === "claude-code") outcomes.push(upsertHook(data.hooks, "SubagentStop", entry(gateCommand(STOP_GATE), undefined, windowsGateCommand(STOP_GATE)), file));
+  const events = ["PreToolUse", ...(opts.stop ? ["Stop"] : []), ...(opts.subagentStop && target === "claude-code" ? ["SubagentStop"] : [])];
+  return hookResult(target, file, outcomes, `${events.join(" and ")} ${events.length === 1 ? "hook" : "hooks"}`, data, opts);
 }
 
 function installClaude(cwd: string, opts: InstallOptions): InstallResult {
@@ -483,7 +487,8 @@ function preCommitHealthy(file: string): boolean {
 
 function stopHookHealthy(file: string): boolean {
   try {
-    const entries = readJson(file).hooks?.Stop ?? [];
+    const hooks = readJson(file).hooks ?? {};
+    const entries = [...(hooks.Stop ?? []), ...(hooks.SubagentStop ?? [])];
     // Claude Code and Codex nest commands under `hooks`; Copilot CLI entries are the command itself.
     const commands: unknown[] = entries.flatMap((entry: any) => [entry?.command, ...(Array.isArray(entry?.hooks) ? entry.hooks.map((hook: any) => hook?.command) : [])]);
     return !commands.some((command) => typeof command === "string" && command.includes(MARKER)
