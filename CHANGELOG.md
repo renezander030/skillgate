@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.19.1 - 2026-12-18
+
 - Add opt-in Claude Code subagent completion gates with `install claude-code --subagent-stop`.
 
 - Recognize finish-line commands launched through npx, npm exec, bunx and package-manager dlx commands.
