@@ -11,6 +11,8 @@ export const SHELL_TOOLS = new Set(["Bash", "bash", "PowerShell", "run_shell_com
 export interface HookPayload {
   raw: string;
   data?: any;
+  /** A payload that claims JSON syntax but cannot be decoded. */
+  error?: string;
 }
 
 /** Parse stdin text into a payload: JSON when it starts with `{` and parses, else the trimmed raw text. */
@@ -20,7 +22,8 @@ export function parsePayload(text: string): HookPayload {
     try {
       return { raw, data: JSON.parse(raw) };
     } catch {
-      /* not JSON after all — treat as a raw command */
+      // A shell brace group is still raw input; a broken object with JSON keys is not.
+      if (/^\{\s*"/.test(raw)) return { raw, error: "invalid JSON hook payload" };
     }
   }
   return { raw };
@@ -30,7 +33,9 @@ export function parsePayload(text: string): HookPayload {
 export function payloadCommand(payload: HookPayload): string {
   const o = payload.data;
   if (!o) return payload.raw;
-  return String(o?.tool_input?.command ?? o?.command ?? o?.params?.command ?? o?.tool_input?.cmd ?? o?.toolCall?.args?.CommandLine ?? payload.raw);
+  const command = o?.tool_input?.command ?? o?.command ?? o?.params?.command ?? o?.tool_input?.cmd ?? o?.toolCall?.args?.CommandLine;
+  if (typeof command !== "string" || !command.trim()) throw new Error("hook command must be a non-empty string");
+  return command;
 }
 
 /** Overrides from the command line, read only when they decide the answer (a flag is read lazily, as `gate` did). */
@@ -48,6 +53,7 @@ export interface ActionOverrides {
 export function hookAction(payload: HookPayload, overrides: ActionOverrides = {}): { tool?: string; command: string } {
   if (overrides.stop) return { command: "" };
   const commandOption = overrides.command?.();
+  if (commandOption == null && payload.error) throw new Error(payload.error);
   const named = payload.data?.tool_name ?? payload.data?.toolCall?.name;
   const payloadTool = typeof named === "string" ? named : undefined;
   const tool = commandOption != null
