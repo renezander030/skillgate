@@ -35,12 +35,12 @@ function normalizePythonName(name: string): string {
 }
 
 function nodeDeclared(manifest: string): string[] {
-  const pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
+  const pkg = table(JSON.parse(fs.readFileSync(manifest, "utf8")), "package.json");
   const names = new Set<string>();
   for (const section of NODE_SECTIONS) {
-    const deps = pkg?.[section];
-    if (!deps || typeof deps !== "object") continue;
+    const deps = table(pkg[section], `package.json ${section}`);
     for (const [name, spec] of Object.entries(deps)) {
+      if (typeof spec !== "string") throw new Error(`dependency ${name} must be a string`);
       // Local links resolve to a path, not a registry package.
       if (typeof spec === "string" && /^(file|link|portal):/.test(spec)) continue;
       names.add(name);
