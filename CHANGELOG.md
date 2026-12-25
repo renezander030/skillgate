@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.19.2 - 2026-12-25
+
+- Reject incomplete or contradictory passing receipts; require every policy gate to have a matching successful result.
+- Reject malformed Node dependency manifests and non-string dependency declarations.
+- Require explicit npm lock entries for all dependency names, including inherited JavaScript property names.
+
 ## 0.19.1 - 2026-12-18
 
 - Add opt-in Claude Code subagent completion gates with `install claude-code --subagent-stop`.
