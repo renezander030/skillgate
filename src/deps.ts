@@ -52,10 +52,11 @@ function nodeDeclared(manifest: string): string[] {
 function nodeLocked(lockfile: string, text: string, manifest: string): (name: string) => boolean {
   const base = path.basename(lockfile);
   if (base === "package-lock.json" || base === "npm-shrinkwrap.json") {
-    const lock = JSON.parse(text);
-    const packages = lock?.packages ?? {};
-    const v1 = lock?.dependencies ?? {};
-    return (name) => packages[`node_modules/${name}`] != null || v1[name] != null;
+    const lock = table(JSON.parse(text), "npm lockfile");
+    const packages = table(lock.packages, "npm packages");
+    const v1 = table(lock.dependencies, "npm dependencies");
+    return (name) => (Object.hasOwn(packages, `node_modules/${name}`) && packages[`node_modules/${name}`] != null)
+      || (Object.hasOwn(v1, name) && v1[name] != null);
   }
   if (base === "pnpm-lock.yaml") {
     const lock = table(parseYaml(text), "pnpm lockfile");
