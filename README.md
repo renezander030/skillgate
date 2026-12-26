@@ -320,6 +320,9 @@ skillgate check --cache --json
 
 `verify-receipt` recomputes the snapshot for the files, policy and base in front of
 it and exits 0 only when the receipt matches them and records a passing run.
+A passing receipt must contain exactly one result per policy gate with matching
+IDs and types, successful outcomes and no failed entries. Incomplete or
+contradictory results are rejected.
 
 Receipts include the per-gate status, reason, duration, total budget, and workspace
 snapshot hash. `--cache` reuses passing results only when the parsed policy, runtime,
@@ -352,6 +355,11 @@ A `file-contains` gate (e.g. require a touched changelog) and the other types ar
 | `commit-messages` | every non-merge commit subject between the base ref and HEAD matches `pattern` (Conventional Commits, ticket prefixes) |
 | `pushed` | every local commit is on the remote: HEAD is contained in the upstream (or `ref`) |
 | `phase` | the gates required by the active phase and every earlier one pass now (plan → build → review) |
+
+`deps-locked` rejects malformed Node dependency tables and declarations whose
+versions are not strings. An empty dependency object and local `file:` links
+remain valid. npm lockfiles must explicitly contain each dependency; names such
+as `constructor` and `toString` receive the same checks as any other package.
 
 A glob that matches no files fails its gate instead of passing as a silent no-op
 (set `allowEmpty: true` when that is expected). Pattern gates fail on files over
