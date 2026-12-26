@@ -15,6 +15,18 @@
 
 ![skillgate blocking a git commit because two gates fail, then letting it through once they are fixed](assets/skillgate-demo.gif)
 
+## What's new in 0.19.2
+
+Passing receipts must cover every policy gate exactly once with successful,
+consistent results. Dependency checks reject malformed Node manifests and require
+explicit npm lock entries, including package names such as `constructor`.
+
+This release also includes the 0.19.1 improvements: finish-line commands launched
+through `npx`, `npm exec`, `bunx` and package-manager `dlx` are recognized, and
+malformed hook payloads receive the host's blocking response. To check a Claude
+Code subagent before it reports completion, run
+`skillgate install claude-code --subagent-stop`.
+
 ## Audit your repo in one command
 
 No install, no signup, no config. One read-only command shows which corners your agent could cut right now:
