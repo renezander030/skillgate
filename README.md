@@ -15,6 +15,18 @@
 
 ![skillgate blocking a git commit because two gates fail, then letting it through once they are fixed](assets/skillgate-demo.gif)
 
+## What's new in 0.19.2
+
+Passing receipts must cover every policy gate exactly once with successful,
+consistent results. Dependency checks reject malformed Node manifests and require
+explicit npm lock entries, including package names such as `constructor`.
+
+This release also includes the 0.19.1 improvements: finish-line commands launched
+through `npx`, `npm exec`, `bunx` and package-manager `dlx` are recognized, and
+malformed hook payloads receive the host's blocking response. To check a Claude
+Code subagent before it reports completion, run
+`skillgate install claude-code --subagent-stop`.
+
 ## Audit your repo in one command
 
 No install, no signup, no config. One read-only command shows which corners your agent could cut right now:
@@ -320,6 +332,9 @@ skillgate check --cache --json
 
 `verify-receipt` recomputes the snapshot for the files, policy and base in front of
 it and exits 0 only when the receipt matches them and records a passing run.
+A passing receipt must contain exactly one result per policy gate with matching
+IDs and types, successful outcomes and no failed entries. Incomplete or
+contradictory results are rejected.
 
 Receipts include the per-gate status, reason, duration, total budget, and workspace
 snapshot hash. `--cache` reuses passing results only when the parsed policy, runtime,
@@ -352,6 +367,11 @@ A `file-contains` gate (e.g. require a touched changelog) and the other types ar
 | `commit-messages` | every non-merge commit subject between the base ref and HEAD matches `pattern` (Conventional Commits, ticket prefixes) |
 | `pushed` | every local commit is on the remote: HEAD is contained in the upstream (or `ref`) |
 | `phase` | the gates required by the active phase and every earlier one pass now (plan → build → review) |
+
+`deps-locked` rejects malformed Node dependency tables and declarations whose
+versions are not strings. An empty dependency object and local `file:` links
+remain valid. npm lockfiles must explicitly contain each dependency; names such
+as `constructor` and `toString` receive the same checks as any other package.
 
 A glob that matches no files fails its gate instead of passing as a silent no-op
 (set `allowEmpty: true` when that is expected). Pattern gates fail on files over
@@ -623,3 +643,10 @@ Same conviction in every one of these — *the model suggests, a deterministic b
 ## License
 
 MIT © Rene Zander
+
+### Gate subagent completion
+
+`skillgate install claude-code --subagent-stop` also installs a `SubagentStop` hook.
+It checks the workspace policy with the Stop JSON decision protocol. Combine it
+with `--stop` to cover both the main agent and subagents. Installation preserves
+other hooks, and `skillgate doctor claude-code` checks the registered commands.
