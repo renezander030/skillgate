@@ -4,8 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { doctor, installIntegration } from "../src/integrations.js";
-const cli = new URL("../src/cli.js", import.meta.url);
+const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 test("opt-in SubagentStop installation is idempotent and its gate blocks then allows", (t) => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "skillgate-subagent-"));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
@@ -21,7 +22,7 @@ test("opt-in SubagentStop installation is idempotent and its gate blocks then al
   assert.match(command, /--event stop --format claude-stop/);
   assert.equal(config.hooks.Stop, undefined);
   const input = JSON.stringify({ hook_event_name: "SubagentStop", stop_hook_active: false, agent_type: "Explore", last_assistant_message: "Done" });
-  const run = () => spawnSync(process.execPath, [cli.pathname, "gate", "--event", "stop", "--format", "claude-stop"], { cwd, input, encoding: "utf8" });
+  const run = () => spawnSync(process.execPath, [cli, "gate", "--event", "stop", "--format", "claude-stop"], { cwd, input, encoding: "utf8" });
   let p = run();
   assert.equal(p.status, 0); assert.equal(JSON.parse(p.stdout).decision, "block");
   fs.writeFileSync(path.join(cwd, "proof.txt"), "passed");
@@ -29,7 +30,7 @@ test("opt-in SubagentStop installation is idempotent and its gate blocks then al
   config.hooks.SubagentStop[0].hooks[0].command = command.replace("--format claude-stop", "");
   fs.writeFileSync(settings, JSON.stringify(config));
   assert.equal(doctor(cwd, ["claude-code"]).every(row => row.ok), false);
-  const repaired = spawnSync(process.execPath, [cli.pathname, "install", "claude-code", "--subagent-stop"], { cwd, encoding: "utf8" });
+  const repaired = spawnSync(process.execPath, [cli, "install", "claude-code", "--subagent-stop"], { cwd, encoding: "utf8" });
   assert.equal(repaired.status, 0, repaired.stderr);
   assert.equal(doctor(cwd, ["claude-code"]).every(row => row.ok), true);
 });
