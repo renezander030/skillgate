@@ -21,17 +21,27 @@ function fixture(t: { after: (fn: () => void) => void }): string {
 test("trufflehog fails closed on findings, missing binaries, malformed output, and timeout without exposing credentials", { skip: process.platform === "win32" }, t => {
   const dir = fixture(t);
   const bin = path.join(dir, "scanner");
-  const spec: Spec = { gates: [{ id: "secrets", type: "trufflehog", trufflehog: bin, timeout: 150 }] };
-  for (const body of ["echo private-credential-value; exit 183", "echo private-credential-value; exit 0", "sleep 2"]) {
+  // Only the scanner that must time out gets a short limit. The others get one that a busy machine
+  // cannot use up, and each reason shows that the gate failed for the cause under test.
+  const scan = (timeout = 60_000) => runGates({ timeout: 120_000, gates: [{ id: "secrets", type: "trufflehog", trufflehog: bin, timeout }] }, dir);
+  const cases: [string, RegExp, number?][] = [
+    ["echo private-credential-value; exit 183", /verified credential found/],
+    ["echo private-credential-value; exit 0", /could not be read safely/],
+    ["sleep 2; exit 0", /exceeded scan limits/, 150],
+  ];
+  for (const [body, reason, timeout] of cases) {
     fs.writeFileSync(bin, "#!/bin/sh\n" + body + "\n", { mode: 0o700 });
-    const result = runGates(spec, dir);
+    const result = scan(timeout);
     assert.equal(result.passed, false);
+    assert.match(result.failed[0].reason, reason);
     assert.equal(JSON.stringify(result).includes("private-credential-value"), false);
   }
   fs.rmSync(bin);
-  assert.equal(runGates(spec, dir).passed, false);
+  const missing = scan();
+  assert.equal(missing.passed, false);
+  assert.match(missing.failed[0].reason, /unavailable/);
   fs.writeFileSync(bin, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-  assert.equal(runGates(spec, dir).passed, true);
+  assert.equal(scan().passed, true);
 });
 
 test("infrastructure names are blocked in working and staged files and never echoed", { skip: process.platform === "win32" }, t => {
