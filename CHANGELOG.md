@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.19.2 - 2026-12-25
+
+- Reject incomplete or contradictory passing receipts; require every policy gate to have a matching successful result.
+- Reject malformed Node dependency manifests and non-string dependency declarations.
+- Require explicit npm lock entries for all dependency names, including inherited JavaScript property names.
+
+This release also includes the 0.19.1 improvements:
+- Check Claude Code subagent completion with `install claude-code --subagent-stop`.
+- Recognize finish-line commands launched through npx, npm exec, bunx and package-manager dlx commands.
+- Block malformed hook payloads and missing or non-string shell commands with the host's own response format.
+
+## 0.19.1 - 2026-12-18
+
+- Add opt-in Claude Code subagent completion gates with `install claude-code --subagent-stop`.
+
+- Recognize finish-line commands launched through npx, npm exec, bunx and package-manager dlx commands.
+
+- Reject malformed JSON hook inputs and missing or non-string shell commands with the host's blocking response.
+
 ## 0.18.0 - 2026-12-02
 
 ### Added

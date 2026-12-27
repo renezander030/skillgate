@@ -539,8 +539,36 @@ function linesRun(command: string, segments: string[], heredocs: Heredoc[]): str
  * Commands one segment runs through another program: a shell's `-c` script, `eval`/`Invoke-Expression`, an
  * encoded PowerShell script, `find -exec`, `Start-Process`, and `$(...)` or backtick substitutions.
  */
+/** Commands package runners execute; package selection flags are not executable arguments. */
+function packageRunnerCommands(tokens: string[]): string[] {
+  const name = executableName(tokens[0] ?? "");
+  const words = ["npx", "bunx"].includes(name) ? tokens : canonicalize(tokens);
+  let i = 1;
+  if (["npm", "pnpm", "yarn", "bun"].includes(name)) {
+    const verbs = name === "npm" ? ["exec", "x"] : name === "bun" ? ["x"] : ["dlx"];
+    if (!verbs.includes(words[i])) return [];
+    i++;
+  } else if (name !== "npx" && name !== "bunx") return [];
+  const values = new Set(["--package", "-p", "--cache", "--registry", "--userconfig", "--prefix", "--cwd", "--dir", "--shell", "--script-shell"]);
+  while (i < words.length) {
+    const word = words[i++];
+    if (word === "--") break;
+    if (word === "-c" || word === "--call") return words[i] ? splitCommand(words[i]) : [];
+    if (word.startsWith("--call=")) return splitCommand(word.slice(7));
+    if (["--help", "-h", "--version", "-v"].includes(word)) return [];
+    if (!word.startsWith("-")) { i--; break; }
+    if (values.has(word)) i++;
+  }
+  if (i >= words.length) return [];
+  const command = words.slice(i);
+  // The documented package-name executable convention, with a pinned version removed.
+  const packageName = command[0].replace(/^(@[^/]+\/[^@]+|[^@]+)@.+$/, "$1");
+  command[0] = packageName.startsWith("@") ? packageName.slice(packageName.indexOf("/") + 1) : packageName;
+  return [command.join(" ")];
+}
+
 function commandsRunBy(unwrapped: string[], raw: string): string[] {
-  return [...nestedShellCommands(unwrapped), ...findExecCommands(unwrapped), ...startedProcess(unwrapped), ...commandSubstitutions(raw)];
+  return [...nestedShellCommands(unwrapped), ...findExecCommands(unwrapped), ...startedProcess(unwrapped), ...commandSubstitutions(raw), ...packageRunnerCommands(unwrapped)];
 }
 
 /**

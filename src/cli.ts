@@ -129,6 +129,7 @@ Flags:
   --event stop             gate: judge the agent's Stop event instead of a command
   --tool <name>            gate: judge an agent tool call (gatedTools) instead of a command
   --gate <id>              phase: which phase gate, when the spec has more than one
+  --subagent-stop          install: also gate Claude Code subagent completion
   --stop                   install: also register the Stop hook (claude-code, codex, copilot-cli)
   --follow-symlinks        install: write through a symlinked agent config to the file it names
   --timeout <ms>           check/gate: cap the complete gate run (overrides spec timeout)
@@ -647,11 +648,13 @@ function integrationTargets(value: string | undefined): IntegrationTarget[] {
 if (cmd === "install") {
   const targets = integrationTargets(args[1]);
   const stop = args.includes("--stop");
+  const subagentStop = args.includes("--subagent-stop");
+  if (subagentStop && !targets.includes("claude-code")) die(2, "--subagent-stop applies to claude-code");
   const followSymlinks = args.includes("--follow-symlinks");
   if (stop && !targets.some((target) => STOP_TARGETS.includes(target))) die(2, `--stop applies to the ${STOP_TARGETS.join(", ")} targets`);
   try {
     for (const target of targets) {
-      const result = installIntegration(target, cwd, { stop, followSymlinks });
+      const result = installIntegration(target, cwd, { stop, subagentStop: subagentStop && target === "claude-code", followSymlinks });
       console.log(`${result.changed ? c(C.green, "✓") : c(C.dim, "·")} ${target}  ${result.detail} (${path.relative(cwd, result.file)})`);
     }
     process.exit(0);
@@ -1077,8 +1080,9 @@ if (cmd === "gate") {
   if (!["command", "stop"].includes(event)) die(2, `gate --event must be command or stop`);
   if (format === "claude-stop" && event !== "stop") die(2, "--format claude-stop requires --event stop");
   const allowOnError = args.includes("--allow-on-error");
-  const { tool, command } = hookAction(readStdinPayload(),
-    { stop: event === "stop", command: () => option("--command"), tool: () => option("--tool") });
+  const payload = readStdinPayload();
+  let tool: string | undefined;
+  let command = "";
   const specPath = findSpecPath(cwd);
   let logWorkspace = workspaceRoot(specPath, cwd);
   const started = Date.now();
@@ -1116,6 +1120,8 @@ if (cmd === "gate") {
   if (!pin && !specPath) answer("allow", "no skillgate spec — nothing to enforce");
 
   try {
+    ({ tool, command } = hookAction(payload,
+      { stop: event === "stop", command: () => option("--command"), tool: () => option("--tool") }));
     const r = resolveSpecAndBase(specPath);
     logWorkspace = r.workspace;
     const timeoutMs = timeoutOption();

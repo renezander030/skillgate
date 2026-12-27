@@ -35,12 +35,12 @@ function normalizePythonName(name: string): string {
 }
 
 function nodeDeclared(manifest: string): string[] {
-  const pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
+  const pkg = table(JSON.parse(fs.readFileSync(manifest, "utf8")), "package.json");
   const names = new Set<string>();
   for (const section of NODE_SECTIONS) {
-    const deps = pkg?.[section];
-    if (!deps || typeof deps !== "object") continue;
+    const deps = table(pkg[section], `package.json ${section}`);
     for (const [name, spec] of Object.entries(deps)) {
+      if (typeof spec !== "string") throw new Error(`dependency ${name} must be a string`);
       // Local links resolve to a path, not a registry package.
       if (typeof spec === "string" && /^(file|link|portal):/.test(spec)) continue;
       names.add(name);
@@ -52,10 +52,11 @@ function nodeDeclared(manifest: string): string[] {
 function nodeLocked(lockfile: string, text: string, manifest: string): (name: string) => boolean {
   const base = path.basename(lockfile);
   if (base === "package-lock.json" || base === "npm-shrinkwrap.json") {
-    const lock = JSON.parse(text);
-    const packages = lock?.packages ?? {};
-    const v1 = lock?.dependencies ?? {};
-    return (name) => packages[`node_modules/${name}`] != null || v1[name] != null;
+    const lock = table(JSON.parse(text), "npm lockfile");
+    const packages = table(lock.packages, "npm packages");
+    const v1 = table(lock.dependencies, "npm dependencies");
+    return (name) => (Object.hasOwn(packages, `node_modules/${name}`) && packages[`node_modules/${name}`] != null)
+      || (Object.hasOwn(v1, name) && v1[name] != null);
   }
   if (base === "pnpm-lock.yaml") {
     const lock = table(parseYaml(text), "pnpm lockfile");

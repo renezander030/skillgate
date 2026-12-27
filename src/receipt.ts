@@ -106,6 +106,7 @@ export function verifyReceipt(file: string, spec: Spec, cwd: string, baseRef: st
   const verdict = { snapshot, recorded: value.snapshot, createdAt: typeof value.createdAt === "string" ? value.createdAt : undefined, source: value.source };
   if (snapshot !== value.snapshot) return { ...verdict, valid: false, reason: "the files, policy or base changed since the receipt was written" };
   if (!value.result.passed) return { ...verdict, valid: false, reason: `the receipt records a failing run (${value.result.failed.length} gate(s) unmet)` };
+  if (!passingResult(value.result, spec)) return { ...verdict, valid: false, reason: "the receipt has incomplete or inconsistent passing gate results" };
   return { ...verdict, valid: true, reason: `the receipt matches these files and this policy, and records a passing run${verdict.createdAt ? ` (${verdict.createdAt})` : ""}` };
 }
 
@@ -201,22 +202,26 @@ function isReceiptFormat(value: any): boolean {
   return value?.format === 1 && /^[a-f0-9]{64}$/.test(value.snapshot);
 }
 
+/** Passing results must cover the policy exactly and agree with every gate outcome. */
+function passingResult(result: any, spec?: Spec): boolean {
+  if (result?.passed !== true || !Array.isArray(result.results) || !result.results.length
+    || !Array.isArray(result.failed) || result.failed.length) return false;
+  const ids = new Set<string>();
+  for (const gate of result.results) {
+    if (!gate || typeof gate.id !== "string" || ids.has(gate.id) || typeof gate.type !== "string"
+      || gate.ok !== true || typeof gate.reason !== "string" || ![undefined, "pass", "skipped", "warn"].includes(gate.status)) return false;
+    ids.add(gate.id);
+  }
+  return !spec || (result.results.length === spec.gates.length && spec.gates.every((gate, i) =>
+    result.results[i].id === gate.id && result.results[i].type === gate.type));
+}
+
 function parseReceipt(file: string, spec?: Spec): StoredReceipt | null {
   try {
     const value = readStored(file);
-    const result = value?.result;
     if (!isReceiptFormat(value) || value.source !== "executed"
       || typeof value.createdAt !== "string" || !Number.isFinite(Date.parse(value.createdAt))
-      || result?.passed !== true || !Array.isArray(result.results) || !result.results.length
-      || !Array.isArray(result.failed) || result.failed.length) return null;
-    const ids = new Set<string>();
-    for (const gate of result.results) {
-      if (!gate || typeof gate.id !== "string" || ids.has(gate.id) || typeof gate.type !== "string"
-        || gate.ok !== true || typeof gate.reason !== "string" || ![undefined, "pass", "skipped", "warn"].includes(gate.status)) return null;
-      ids.add(gate.id);
-    }
-    if (spec && (result.results.length !== spec.gates.length || spec.gates.some((gate, i) =>
-      result.results[i].id !== gate.id || result.results[i].type !== gate.type))) return null;
+      || !passingResult(value.result, spec)) return null;
     return value as StoredReceipt;
   } catch {
     return null;

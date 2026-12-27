@@ -400,6 +400,12 @@ Every dependency declared in a manifest must be present in its lockfile. A
 package that never resolved from a registry, such as a hallucinated name, cannot
 be in the lockfile, so this catches it offline and deterministically.
 
+Node manifests and their dependency sections must be objects, and dependency
+versions must be strings. Malformed structures fail instead of silently
+reporting an empty dependency set. npm lockfiles require explicit package
+entries in either the current `packages` table or the legacy `dependencies`
+table, including names such as `constructor`, `toString` and `__proto__`.
+
 ```yaml
 - id: deps-locked
   type: deps-locked
