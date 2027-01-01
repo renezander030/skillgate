@@ -581,6 +581,13 @@ a nested directory. Install project dependencies in each worktree if your gates
 run project commands, and approve the hook on first use. Worktrunk hooks can be
 skipped locally; pair them with a required CI check for server-side enforcement.
 
+### jcode and fx
+
+Both work through the existing Git pre-commit hook. The
+[tested compatibility and reproducible proof](docs/agent-git-hook-compatibility.md)
+cover jcode 1.12.1 and fx 0.0.21, with a failing gate blocking the commit and a
+passing gate allowing it. No native adapter is required.
+
 ### Not a husky replacement — what husky runs
 
 husky, lefthook, and pre-commit are **hook runners**: they wire a command to a git event. They don't know what "done" means; you tell them what to run. skillgate is the thing they run. If you already use husky, point its `pre-commit` at skillgate:
