@@ -50,3 +50,9 @@ text and generic `--json` gate modes retain exit 0 for allow and exit 2 for bloc
 
 If you depend on behaviour that is not documented here or in the
 [spec reference](spec-reference.md), please open an issue so it can be made explicit.
+
+## Tested agent Git hooks
+
+[jcode 1.12.1 and fx 0.0.21](agent-git-hook-compatibility.md) pass the existing
+Git-hook integration proof: one rejected commit and one accepted commit under
+each real harness. The proof uses a deterministic local mock model.

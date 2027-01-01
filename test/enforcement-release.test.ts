@@ -90,18 +90,25 @@ test("evidence and file-contains reject directories even when the pattern matche
 
 test("phase requirements share one deadline and completed requirements remain memoized", t => {
   const dir = project(t);
-  const slow = `"${process.execPath}" -e "setTimeout(() => {}, 150)"`;
-  const spec: Spec = { timeout: 260, gates: [
-    { id: "phases", type: "phase", phases: [{ id: "done", requires: ["one", "two"] }] },
-    { id: "one", type: "command", run: slow, timeout: 1000 },
-    { id: "two", type: "command", run: slow, timeout: 1000 },
+  const log = path.join(dir, "ran.txt");
+  const ran = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split(" ") : []);
+  // The clock moves 200 s for each requirement that ran and stands still otherwise, so how fast
+  // the machine is does not matter. Each requirement fits the 300 s budget; two together do not.
+  const start = Date.now();
+  t.mock.method(Date, "now", () => start + ran().length * 200_000);
+  const step = (id: string) => ({
+    id, type: "command" as const, run: `"${process.execPath}" -e "require('fs').appendFileSync('ran.txt', '${id} ')"`,
+  });
+  const spec: Spec = { timeout: 300_000, gates: [
+    { id: "phases", type: "phase", phases: [{ id: "done", requires: ["one", "two", "three"] }] },
+    step("one"), step("two"), step("three"),
     { id: "after", type: "file-exists", file: "missing" },
   ] };
   const result = runGates(spec, dir);
   assert.equal(result.passed, false);
-  assert.equal(result.results[0].ok, false);
-  assert.equal(result.results[3].status, "not-run");
-  assert.ok(result.durationMs! < 1200);
+  assert.deepEqual(result.results.map(gate => gate.status), ["fail", "pass", "pass", "not-run", "not-run"]);
+  assert.match(result.results[3].reason, /overall timeout exhausted/);
+  assert.deepEqual(ran(), ["one", "two"], "each requirement runs once, and none after the shared deadline");
 });
 
 test("command supervision caps output before losing its process tree", t => {

@@ -1,4 +1,5 @@
-# Every merge request runs the tests
+# The same checks as .github/workflows/ci.yml, so what GitHub refuses fails here first.
+# A step added there is added here. Not here: the job on Windows, which has no machine here.
 workflow:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -6,13 +7,66 @@ workflow:
       when: never
     - when: always
 
-test:
+default:
   tags: [ci]
   timeout: 10 minutes
-  variables:
-    GIT_DEPTH: "0"
-    HUSKY: "0"
-  script:
+  before_script:
+    # The Node of the job with its npm, as on GitHub, whatever Node the machine has.
+    - export PATH="$(npx -y -p "node@$NODE" -p npm@10 -- sh -c 'dirname "$(command -v node)"'):$PATH"
     - node --version
+    - npm --version
     - npm ci --no-audit --no-fund
+
+variables:
+  GIT_DEPTH: "0"  # the dogfood check judges a merge request against its target branch
+  HUSKY: "0"
+  NODE: "20"
+
+test:
+  script:
+    - npm run build
     - npm test
+    # dogfood: skillgate gates its own repo
+    - node dist/src/cli.js check
+
+compat:
+  parallel:
+    matrix:
+      - NODE: ["18", "22"]
+  script:
+    - npm run build
+    - npm test
+
+fhe-metrics:
+  timeout: 15 minutes  # the first run compiles everything
+  variables:
+    GO_VERSION: "1.26.12"
+    GO_SHA256: 625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f
+  script:
+    # Go 1.26 at a fixed version, checked against go.dev's checksum and kept between runs.
+    - |
+      tools="$HOME/.cache/gitlab-ci/go"
+      export GOPATH="$tools/path" GOCACHE="$tools/build" GOTOOLCHAIN=local
+      if [ ! -x "$tools/go$GO_VERSION/bin/go" ]; then
+        work="$(mktemp -d)"
+        curl --fail --silent --show-error --location --retry 3 --retry-all-errors "https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz" --output "$work/go.tar.gz"
+        printf '%s  %s\n' "$GO_SHA256" "$work/go.tar.gz" | sha256sum --check
+        tar -xzf "$work/go.tar.gz" -C "$work"
+        rm -rf "$tools/go$GO_VERSION"
+        mkdir -p "$tools"
+        mv "$work/go" "$tools/go$GO_VERSION"
+        rm -rf "$work"
+      fi
+      export PATH="$tools/go$GO_VERSION/bin:$PATH"
+    - go version
+    - npm run build
+    - node dist/src/cli.js fhe-metrics help
+    - cd contrib/fhe-metrics
+    - go test ./...
+    - go vet ./...
+
+coverage:
+  variables:
+    NODE: "22"
+  script:
+    - npm run test:coverage
